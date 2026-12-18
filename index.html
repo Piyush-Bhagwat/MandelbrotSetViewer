@@ -3,7 +3,6 @@
 
 <head>
   <script src="https://cdn.jsdelivr.net/npm/p5@1.11.10/lib/p5.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/p5@1.11.10/lib/addons/p5.sound.min.js"></script>
   <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
   <link rel="stylesheet" type="text/css" href="style.css" />
   <meta charset="utf-8" />
@@ -106,7 +105,7 @@
         <div class="section-label">Controls</div>
         <div class="controls-grid">
           <div class="control-row"><span>Zoom</span><span class="hint">scroll</span></div>
-          <div class="control-row"><span>Pan</span><span class="hint">mid-drag</span></div>
+          <div class="control-row"><span>Pan</span><span class="hint">drag</span></div>
           <div class="control-row"><span>Zoom ×2</span><span class="hint">dbl-click</span></div>
           <div class="control-row"><span>Orbit</span><kbd>⇧</kbd><span class="hint">+click</span></div>
           <div class="control-row"><span>Reset</span><kbd>r</kbd></div>
@@ -156,6 +155,7 @@
 
   <audio id="stay" src="./STAY.mp3" loop></audio>
 
+  <script src="formulas.js"></script>
   <script src="data.js"></script>
   <script src="controls.js"></script>
   <script src="sketch.js"></script>

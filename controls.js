@@ -26,9 +26,14 @@ function rebuildGallery() {
 function muteAudio() {
   const muteBtn = document.getElementById("muteBtn");
   if (isMute) {
-    stay.play();
-    isMute = false;
-    muteBtn.innerHTML = 'Mute';
+    // STAY.mp3 is not in the repo (see .gitignore), so it may be missing.
+    stay.play().then(() => {
+      isMute = false;
+      muteBtn.innerHTML = 'Mute';
+    }).catch(() => {
+      muteBtn.innerHTML = 'No music';
+      muteBtn.disabled = true;
+    });
   } else {
     stay.pause();
     isMute = true;

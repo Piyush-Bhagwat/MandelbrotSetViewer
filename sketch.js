@@ -14,7 +14,11 @@ let prevMouseX = 0;
 let prevMouseY = 0;
 let inertialMove = false;
 let divZoom, divIter, divRender, divPos;
-let ITERATION = 200;
+// Multiplier on the automatic iteration count. 1 = automatic.
+// A preset whose saved `iteration` is higher than automatic raises it (never lowers it).
+let ITER_FACTOR = 1;
+let dragging = false;     // a pan drag that started on the canvas is in progress
+let lastDragTime = 0;     // for dropping stale fling velocity on release
 
 const LIMIT = 20;
 const CELL_SIZE = [32, 16, 8, 4, 2, 1];
@@ -33,7 +37,7 @@ let pressX, pressY, startCX, startCY;
 const scale = () => 4 / (width * ZOOM);
 
 let div1, div2;
-let target = { centerX: CENTER_X, centerY: CENTER_Y, zoom: ZOOM, iteration: ITERATION };
+let target = null;
 let animate = false;
 let animProgress = 0;
 let animFrom = null;
@@ -72,6 +76,12 @@ function onWorkerMessage(e) {
 
   // write pixels into p5 buffer
   loadPixels();
+  if (workerPixels.length !== pixels.length) {
+    // The canvas was resized while this frame was rendering: drop it and render again.
+    pendingRequest = null;
+    drawBrot(); // uses the current width/height
+    return;
+  }
   pixels.set(workerPixels);
   updatePixels();
 
@@ -162,9 +172,24 @@ function drawOrbit() {
   }
 }
 
-function getIterations() {
-  return 200 + Math.log10(ZOOM) * 170;
+function autoIterations(zoom) {
+  return 200 + Math.log10(zoom) * 170;
+}
 
+function getIterations() {
+  return autoIterations(ZOOM) * ITER_FACTOR;
+}
+
+// Iteration multiplier for a saved location: honours its `iteration` only when it is
+// higher than automatic, and scales with zoom afterwards so there is no sudden jump.
+function iterFactorFor(loc) {
+  if (!loc || !loc.iteration || !loc.zoom) return 1;
+  return Math.max(1, loc.iteration / autoIterations(loc.zoom));
+}
+
+// True when a DOM event happened on the fractal canvas (not on the panel or a modal).
+function onCanvas(event) {
+  return !!(event && event.target && event.target.closest && event.target.closest('#defaultCanvas0'));
 }
 let joystickOrigin = null;
 const CAMERA_SPEED = 9
@@ -252,7 +277,7 @@ function draw() {
 
     CENTER_X = lerp(animFrom.centerX, target.centerX, e);
     CENTER_Y = lerp(animFrom.centerY, target.centerY, e);
-    ITERATION = lerp(animFrom.iteration, target.iteration, e);
+    ITER_FACTOR = lerp(animFrom.iterFactor, target.iterFactor, e);
 
     startProgressive();
 
@@ -260,7 +285,7 @@ function draw() {
       CENTER_X = target.centerX;
       CENTER_Y = target.centerY;
       ZOOM = target.zoom;
-      ITERATION = target.iteration;
+      ITER_FACTOR = target.iterFactor;
       animate = false;
       startProgressive();
     }
@@ -329,56 +354,59 @@ function mouseWheel(event) {
   }
 }
 
-function mousePressed() {
-  if (mouseButton === CENTER) {
-    if (mouseX > 0 && mouseX < width && mouseY > 0 && mouseY < height) {
-      pressX = mouseX; pressY = mouseY;
-      startCX = CENTER_X; startCY = CENTER_Y;
-      prevMouseX = mouseX; prevMouseY = mouseY;
-      vx = 0; vy = 0;
-      startProgressive();
-    }
-  }
+// Pan with the left or middle button. Shift+left-click is kept for orbits.
+function mousePressed(event) {
+  if (!onCanvas(event)) return;
+  if (mouseButton !== LEFT && mouseButton !== CENTER) return;
+  if (mouseButton === LEFT && keyIsDown(SHIFT)) return;
+
+  dragging = true;
+  pressX = mouseX; pressY = mouseY;
+  startCX = CENTER_X; startCY = CENTER_Y;
+  prevMouseX = mouseX; prevMouseY = mouseY;
+  vx = 0; vy = 0;
+  inertialMove = false;
+  lastDragTime = performance.now();
 }
 
 function mouseDragged() {
-  if (mouseButton === CENTER) {
-    if (mouseX > 0 && mouseX < width && mouseY > 0 && mouseY < height) {
-      const s = scale();
-      CENTER_X = startCX - (mouseX - pressX) * s;
-      CENTER_Y = startCY - (mouseY - pressY) * s;
-      vx = mouseX - prevMouseX;
-      vy = mouseY - prevMouseY;
-      prevMouseX = mouseX;
-      prevMouseY = mouseY;
-      startProgressive();
-      drawBrot();
-    }
-  }
+  if (!dragging) return;
+  const s = scale();
+  CENTER_X = startCX - (mouseX - pressX) * s;
+  CENTER_Y = startCY - (mouseY - pressY) * s;
+  vx = mouseX - prevMouseX;
+  vy = mouseY - prevMouseY;
+  prevMouseX = mouseX;
+  prevMouseY = mouseY;
+  lastDragTime = performance.now();
+  startProgressive();
+  drawBrot();
 }
 
 function mouseReleased() {
-  if (mouseButton === CENTER) {
-    if (mouseX > 0 && mouseX < width && mouseY > 0 && mouseY < height)
-      inertialMove = true;
+  if (!dragging) return;
+  dragging = false;
+  // If the mouse stopped before release, don't fling with the old velocity.
+  if (performance.now() - lastDragTime > 80) { vx = 0; vy = 0; }
+  if (vx !== 0 || vy !== 0) {
+    inertialMove = true;
     loop();
   }
 }
 
-function mouseClicked() {
-  if (!keyIsDown(SHIFT)) return;
+function mouseClicked(event) {
+  if (!keyIsDown(SHIFT) || !onCanvas(event)) return;
 
+  // Same start and formula as the renderer in worker.js: z0 = c, z -> iterate(z).
   orbitPoints = [];
   const s = scale();
   const cx = CENTER_X + (mouseX - width / 2) * s;
   const cy = CENTER_Y + (mouseY - height / 2) * s;
-  let a = 0, b = 0;
+  let a = cx, b = cy;
   orbitPoints.push([a, b]);
 
   for (let i = 0; i < 500; i++) {
-    const aa = a * a - b * b + cx;
-    const bb = 2 * a * b + cy;
-    a = aa; b = bb;
+    [a, b] = iterate(currentFormula, a, b, cx, cy);
     orbitPoints.push([a, b]);
     if (a * a + b * b > LIMIT * LIMIT) break;
   }
@@ -387,7 +415,8 @@ function mouseClicked() {
   startProgressive();
 }
 
-function doubleClicked() {
+function doubleClicked(event) {
+  if (!onCanvas(event)) return;
   const s = scale();
   const wx = CENTER_X + (mouseX - width / 2) * s;
   const wy = CENTER_Y + (mouseY - height / 2) * s;
@@ -462,27 +491,21 @@ function touchEnded() {
 
 // ─── Navigation ──────────────────────────────────────────────────────────────
 function resetLocation() {
-  // CENTER_X = -0.5; CENTER_Y = 0; ZOOM = 1; ITERATION = 200;
-
-  // startProgressive();
-  // drawBrot();
-
-  setActualLocation({ centerX: CENTER_X, centerY: CENTER_Y, zoom: 0.8, iteration: 200 })
+  // Zoom out in place; no `iteration`, so iterations go back to automatic.
+  setActualLocation({ centerX: CENTER_X, centerY: CENTER_Y, zoom: 0.8 })
 }
-// target = { centerX: CENTER_X, centerY: CENTER_Y, zoom: ZOOM, iteration: ITERATION }
+
 function setActualLocation(targetCoordiantes) {
-  // resetLocation();
-  animFrom = getLocation();
+  animFrom = { ...getLocation(), iterFactor: ITER_FACTOR };
   animProgress = 0;
-  // target = locations[gallery.value]; //in data.js
-  target = targetCoordiantes;
+  target = { ...targetCoordiantes, iterFactor: iterFactorFor(targetCoordiantes) };
   console.log({ target });
   animate = true;
   loop();
 }
 
 function setLocation() {
-  CENTER_X = -0.5; CENTER_Y = 0; ZOOM = 1; ITERATION = 200;
+  CENTER_X = -0.5; CENTER_Y = 0; ZOOM = 1; ITER_FACTOR = 1;
 
   startProgressive();
   drawBrot();
@@ -495,7 +518,8 @@ function setLocation() {
 function takeSnap() { saveCanvas("mandelbrot.jpg"); }
 
 function getLocation() {
-  return { zoom: ZOOM, centerX: CENTER_X, centerY: CENTER_Y, iteration: ITERATION };
+  // `iteration` is the count actually used now, so saved spots record something meaningful.
+  return { zoom: ZOOM, centerX: CENTER_X, centerY: CENTER_Y, iteration: Math.round(getIterations()) };
 }
 
 // ─── Progressive ─────────────────────────────────────────────────────────────

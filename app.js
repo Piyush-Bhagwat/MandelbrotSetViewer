@@ -5,15 +5,15 @@
 // so speed no longer depends on the frame rate.
 
 // ─── State ───────────────────────────────────────────────────────────────────
-const view = { cx: -0.5, cy: 0, zoom: 1 };
+// Centre is BigInt fixed point (bigfixed.js) so deep zooms keep every digit; zoom is a double.
+const view = { cx: fx(-0.5), cy: 0n, zoom: 1 };
 let currentColor = 'original';
 
 // Multiplier on the automatic iteration count. 1 = automatic.
 // A preset whose saved `iteration` is higher than automatic raises it (never lowers it).
 let ITER_FACTOR = 1;
 
-const MIN_ZOOM = 0.6;
-const MAX_ZOOM = 120657239077606;
+const MIN_ZOOM = 0.6;            // max zoom depends on the formula: maxZoomFor() in renderer.js
 const LIMIT = 20;               // escape radius used for orbits
 const CAMERA_SPEED = 9;
 const MOVE_HOLD_MS = 150;       // the view counts as "moving" this long after it last changed
@@ -35,10 +35,10 @@ let animate = false, animProgress = 0, animFrom = null, target = null;
 let renderer = null;
 let moveRes = 0.5;              // resolution used while moving (adapted to frame time)
 let workBudget = 3e7;           // pixel-iterations per frame for full-resolution jobs (adapted)
-const DF64_COST = 10;           // df64 iterations cost roughly this many float32 ones
 let lastViewChange = -Infinity;
 let lastViewSig = '';
 let lastRenderMs = null;
+let timingJob = null;            // finished full-res job whose time is taken at the next frame
 let didWorkLastFrame = false;
 let snapRequested = false;
 
@@ -57,20 +57,26 @@ const divPos = document.getElementById('div-pos');
 const cssW = () => canvas.clientWidth;
 const cssH = () => canvas.clientHeight;
 const scale = () => 4 / (cssW() * view.zoom);   // complex units per CSS px
-const clampZoom = z => Math.min(Math.max(z, MIN_ZOOM), MAX_ZOOM);
+const clampZoom = z => Math.min(Math.max(z, MIN_ZOOM), maxZoomFor(currentFormula));
 
-function screenToComplex(x, y) {
+// Offset of a screen point from the view centre, in complex units (a small double).
+function screenOffset(x, y) {
   const s = scale();
-  return [view.cx + (x - cssW() / 2) * s, view.cy + (y - cssH() / 2) * s];
+  return [(x - cssW() / 2) * s, (y - cssH() / 2) * s];
+}
+
+// Move the view centre by (dx, dy) complex units.
+function panBy(dx, dy) {
+  view.cx += fx(dx);
+  view.cy += fx(dy);
 }
 
 // Zoom by `factor` keeping the complex point under (x, y) fixed on screen.
 function zoomAt(x, y, factor) {
-  const [wx, wy] = screenToComplex(x, y);
+  const [ox, oy] = screenOffset(x, y);
   view.zoom = clampZoom(view.zoom * factor);
-  const s = scale();
-  view.cx = wx - (x - cssW() / 2) * s;
-  view.cy = wy - (y - cssH() / 2) * s;
+  const [nx, ny] = screenOffset(x, y);
+  panBy(ox - nx, oy - ny);
   requestFrame();
 }
 
@@ -109,6 +115,7 @@ function init() {
     return;
   }
   renderer.setPalette(PALETTES[currentColor]);
+  renderer.onChange = requestFrame;
   resize();
   window.addEventListener('resize', resize);
   canvas.addEventListener('webglcontextlost', e => {
@@ -139,6 +146,9 @@ function frame(now) {
   lastFrameTime = now;
   const k = dt / 16.667;
 
+  // GPU work is asynchronous: a job's real time is known once the next frame starts.
+  if (timingJob) { lastRenderMs = now - timingJob.started; timingJob = null; }
+
   let active = updateMotion(k);
 
   // Detect any change of what should be on screen.
@@ -148,7 +158,7 @@ function frame(now) {
   const moving = now - lastViewChange < MOVE_HOLD_MS;
 
   // Adapt the amount of GPU work to the frame time it caused.
-  if (didWorkLastFrame) {
+  if (didWorkLastFrame && !renderer.waitingForReference) {
     if (dt > 28) { if (moving) moveRes = Math.max(0.15, moveRes * 0.85); else workBudget = Math.max(1e5, workBudget * 0.7); }
     else if (dt < 20) { if (moving) moveRes = Math.min(1, moveRes * 1.05); else workBudget = Math.min(1e11, workBudget * 1.25); }
   }
@@ -165,9 +175,9 @@ function frame(now) {
     // While moving, finish the (small) job now so every frame shows the current view.
     // Otherwise render as many rows as the budget allows (cost estimate: every pixel runs maxIter).
     const j = renderer.job;
-    const rows = workBudget / (j.tw * j.maxIter * (j.df64 ? DF64_COST : 1));
+    const rows = workBudget / (j.tw * j.maxIter * j.cost);
     const done = renderer.work(moving ? Infinity : rows);
-    if (done && renderer.front.res === 1) lastRenderMs = renderer.front.elapsed;
+    if (done && renderer.front.res === 1) { timingJob = renderer.front; requestFrame(); }
   }
 
   renderer.draw(view);
@@ -175,7 +185,7 @@ function frame(now) {
   drawOverlay();
   updateStats(maxIter);
 
-  if (active || moving || renderer.busy) requestFrame();
+  if (active || moving || renderer.busy || renderer.colourEasing) requestFrame();
   else lastFrameTime = 0;
 }
 
@@ -206,21 +216,19 @@ function updateMotion(k) {
   if (joystickOrigin) {
     const dx = (mouse.x - joystickOrigin.x) / (cssW() * 0.5);
     const dy = (mouse.y - joystickOrigin.y) / (cssH() * 0.5);
-    view.cx += dx * 15 * s * k;
-    view.cy += dy * 15 * s * k;
+    panBy(dx * 15 * s * k, dy * 15 * s * k);
     vx = -dx * 15;
     vy = -dy * 15;
   }
 
   // ── A/D + Left/Right: strafe ──
   const panStep = 0.7 * s * k;
-  if (keys.has('KeyA') || keys.has('ArrowLeft')) { vx = CAMERA_SPEED; inertialMove = true; view.cx -= panStep; }
-  if (keys.has('KeyD') || keys.has('ArrowRight')) { vx = -CAMERA_SPEED; inertialMove = true; view.cx += panStep; }
+  if (keys.has('KeyA') || keys.has('ArrowLeft')) { vx = CAMERA_SPEED; inertialMove = true; panBy(-panStep, 0); }
+  if (keys.has('KeyD') || keys.has('ArrowRight')) { vx = -CAMERA_SPEED; inertialMove = true; panBy(panStep, 0); }
 
   // ── Inertia (fling after a drag, drift after keys) ──
   if (inertialMove && pointers.size === 0) {
-    view.cx -= vx * s * k;
-    view.cy -= vy * s * k;
+    panBy(-vx * s * k, -vy * s * k);
     const decay = Math.pow(0.9, k);
     vx *= decay;
     vy *= decay;
@@ -234,12 +242,12 @@ function updateMotion(k) {
     const fromW = 4 / animFrom.zoom;
     const toW = 4 / target.zoom;
     view.zoom = 4 / lerp(fromW, toW, e);
-    view.cx = lerp(animFrom.centerX, target.centerX, e);
-    view.cy = lerp(animFrom.centerY, target.centerY, e);
+    view.cx = fxLerp(animFrom.cx, target.cx, e);
+    view.cy = fxLerp(animFrom.cy, target.cy, e);
     ITER_FACTOR = lerp(animFrom.iterFactor, target.iterFactor, e);
     if (animProgress >= 1) {
-      view.cx = target.centerX;
-      view.cy = target.centerY;
+      view.cx = target.cx;
+      view.cy = target.cy;
       view.zoom = target.zoom;
       ITER_FACTOR = target.iterFactor;
       animate = false;
@@ -258,7 +266,8 @@ function drawOverlay() {
 
   if (showOrbit && orbitPoints.length) {
     const inv = 1 / scale();
-    const toScreen = p => [cssW() / 2 + (p[0] - view.cx) * inv, cssH() / 2 + (p[1] - view.cy) * inv];
+    const vcx = fxNum(view.cx), vcy = fxNum(view.cy);
+    const toScreen = p => [cssW() / 2 + (p[0] - vcx) * inv, cssH() / 2 + (p[1] - vcy) * inv];
     octx.strokeStyle = 'rgb(35, 30, 180)';
     octx.lineWidth = 1;
     octx.beginPath();
@@ -293,7 +302,8 @@ function updateStats(maxIter) {
   divZoom.textContent = view.zoom.toExponential(3);
   divIter.textContent = maxIter;
   if (lastRenderMs !== null) divRender.textContent = lastRenderMs.toFixed(1) + ' ms';
-  divPos.textContent = `${view.cx.toFixed(8)}, ${view.cy.toFixed(8)}`;
+  const digits = Math.min(fxDigitsFor(view.zoom) - 4, 40);
+  divPos.textContent = `${fxToString(view.cx, digits)}, ${fxToString(view.cy, digits)}`;
 }
 
 // ─── Pointer input (mouse, touch, pen) ───────────────────────────────────────
@@ -319,8 +329,8 @@ function centroidAndSpread() {
 function anchorGesture() {
   if (pointers.size === 0) { gesture = null; return; }
   const c = centroidAndSpread();
-  const [wx, wy] = screenToComplex(c.cx, c.cy);
-  gesture = { wx, wy, zoom: view.zoom, spread: c.spread, count: pointers.size };
+  const [ox, oy] = screenOffset(c.cx, c.cy);
+  gesture = { cx: view.cx, cy: view.cy, ox, oy, zoom: view.zoom, spread: c.spread, count: pointers.size };
   dragSamples = [];
 }
 
@@ -329,9 +339,10 @@ function applyGesture() {
   if (gesture.count > 1 && gesture.spread > 0 && c.spread > 0) {
     view.zoom = clampZoom(gesture.zoom * c.spread / gesture.spread);
   }
-  const s = scale();
-  view.cx = gesture.wx - (c.cx - cssW() / 2) * s;
-  view.cy = gesture.wy - (c.cy - cssH() / 2) * s;
+  // Keep the point that was under the centroid at the start under the centroid now.
+  const [nx, ny] = screenOffset(c.cx, c.cy);
+  view.cx = gesture.cx + fx(gesture.ox - nx);
+  view.cy = gesture.cy + fx(gesture.oy - ny);
   if (pointers.size === 1) {
     const t = performance.now();
     dragSamples.push({ t, x: c.cx, y: c.cy });
@@ -432,7 +443,9 @@ window.addEventListener('blur', () => keys.clear());
 // ─── Orbit ───────────────────────────────────────────────────────────────────
 // Same start and formula as the renderer: z0 = c, z -> iterate(z).
 function showOrbitAt(x, y) {
-  const [cx, cy] = screenToComplex(x, y);
+  // In doubles: orbits are only drawn meaningfully at shallow zoom anyway.
+  const [ox, oy] = screenOffset(x, y);
+  const cx = fxNum(view.cx) + ox, cy = fxNum(view.cy) + oy;
   orbitPoints = [];
   let a = cx, b = cy;
   orbitPoints.push([a, b]);
@@ -448,6 +461,7 @@ function showOrbitAt(x, y) {
 // ─── Panel actions (called from index.html / controls.js) ────────────────────
 function setFormula(name) {
   currentFormula = name;
+  view.zoom = clampZoom(view.zoom); // abs-based formulas can't go as deep
   rebuildGallery();
   requestFrame();
 }
@@ -463,24 +477,36 @@ function resetLocation() {
   setActualLocation({ centerX: view.cx, centerY: view.cy, zoom: 0.8 });
 }
 
+// loc: {centerX, centerY, zoom, iteration?}; coordinates may be numbers, decimal strings or BigInt.
 function setActualLocation(loc) {
-  animFrom = { ...getLocation(), iterFactor: ITER_FACTOR };
+  animFrom = { cx: view.cx, cy: view.cy, zoom: view.zoom, iterFactor: ITER_FACTOR };
   animProgress = 0;
-  target = { ...loc, iterFactor: iterFactorFor(loc) };
+  target = {
+    cx: fxParse(loc.centerX), cy: fxParse(loc.centerY),
+    zoom: Math.min(loc.zoom, maxZoomFor(currentFormula)),
+    iterFactor: iterFactorFor(loc),
+  };
   animate = true;
   requestFrame();
 }
 
 function setLocation() {
-  view.cx = -0.5; view.cy = 0; view.zoom = 1; ITER_FACTOR = 1;
+  view.cx = fx(-0.5); view.cy = 0n; view.zoom = 1; ITER_FACTOR = 1;
   const loc = locations.find(l => l.name === gallery.value);
   if (loc) setActualLocation(loc);
   requestFrame();
 }
 
 function getLocation() {
+  // Coordinates as decimal strings with enough digits for this zoom (JSON-safe, exact enough).
   // `iteration` is the count actually used now, so saved spots record something meaningful.
-  return { zoom: view.zoom, centerX: view.cx, centerY: view.cy, iteration: Math.round(getIterations()) };
+  const digits = fxDigitsFor(view.zoom);
+  return {
+    zoom: view.zoom,
+    centerX: fxToString(view.cx, digits),
+    centerY: fxToString(view.cy, digits),
+    iteration: Math.round(getIterations()),
+  };
 }
 
 function takeSnap() {

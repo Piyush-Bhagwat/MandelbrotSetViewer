@@ -14,13 +14,35 @@
 // texture, remapped to the current view, so moving the view is instant even before the
 // new frame is ready.
 //
-// Precision: plain float32 is used for shallow zooms; below DF64_STEP (complex units per
-// device pixel) the shader switches to "double-float" maths (each number is a pair of
-// float32s, ~48 bits), which holds detail to roughly zoom 1e11–1e12.
+// Precision modes (chosen per job from the device pixel step):
+//  - MODE_F32:     plain float32, shallow zooms (pixel step >= DF64_STEP).
+//  - MODE_PERTURB: perturbation theory for formulas in PERTURB_FORMULAS. One reference orbit
+//                  is computed in arbitrary precision (orbit-worker.js, BigInt) and stored in
+//                  a float texture; each pixel iterates only its float32 difference from it:
+//                  dz' = dz * (2Z + dz) + dc. Zhuoran's rebasing (2021): when |Z + dz| < |dz|,
+//                  or when the reference orbit runs out, continue with dz = Z + dz from
+//                  reference index 0 (Z_0 = 0). So one reference serves the whole screen.
+//                  float32 deltas underflow below ~1e-38, which limits zoom to ~1e31.
+//  - MODE_DF64:    "double-float" maths (pairs of float32, ~48 bits) for the other formulas,
+//                  which holds detail to roughly zoom 1e12.
+// The view centre is a BigInt fixed-point number (bigfixed.js), so it never loses precision.
 
 const FORMULA_IDS = { mandelbrot: 0, burning: 1, tricorn: 2, power3: 3, perpendicular: 4, omlet: 5, linear: 6 };
 const ESCAPE_RADIUS = 256.0;
 const DF64_STEP = 2e-5;
+const MODE_F32 = 0, MODE_DF64 = 1, MODE_PERTURB = 2, MODE_PERTURB_DF = 3;
+const MODE_COST = [1, 10, 2, 14];             // rough cost of one iteration, relative to float32
+const PERTURB_FORMULAS = new Set(['mandelbrot', 'tricorn', 'power3']);
+const PERTURB_MAX_ZOOM = 1e31;
+const DF64_MAX_ZOOM = 120657239077606;
+const ORBIT_TEX_W = 2048;                     // reference orbit texture width (texels)
+const REF_EXTRA_BITS = 96;                    // working precision = log2(zoom) + this
+const REF_ZOOM_HEADROOM = 1e6;                // compute refs for zooming this much deeper
+const REF_MAX_DIST = 2;                       // reuse a ref up to this many view widths away
+
+function maxZoomFor(formula) {
+  return PERTURB_FORMULAS.has(formula) ? PERTURB_MAX_ZOOM : DF64_MAX_ZOOM;
+}
 const ESCAPED_BRIGHTNESS = 1.25; // the CPU renderer brightened escaped pixels by ~1.1–1.4
 
 const VERT_SRC = `#version 300 es
@@ -29,12 +51,12 @@ void main() {
   gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);
 }`;
 
-function computeSource(formulaId, df64) {
+function computeSource(formulaId, mode) {
   return `#version 300 es
 precision highp float;
 precision highp int;
 #define FORMULA ${formulaId}
-#define DF64 ${df64 ? 1 : 0}
+#define MODE ${mode}
 
 uniform vec2 uCenterHi;   // view centre, high float32 part
 uniform vec2 uCenterLo;   // view centre, low part (centre = hi + lo)
@@ -58,7 +80,7 @@ uint encode(int n, float mag2) {
   return uint(max(v, 0.0) * 256.0) + 1u;
 }
 
-#if DF64 == 0
+#if MODE == 0
 // ---------- float32 ----------
 vec2 fstep(vec2 z, vec2 c) {
   float a = z.x, b = z.y;
@@ -91,7 +113,9 @@ void main() {
   outValue = 0u;
 }
 
-#else
+#endif
+
+#if MODE == 1 || MODE == 3
 // ---------- double-float (df64): x = hi + lo ----------
 vec2 twoSum(float a, float b) {
   float s = a + b;
@@ -128,6 +152,9 @@ vec2 dsMul(vec2 a, vec2 b) {
 }
 vec2 dsAbs(vec2 a) { return a.x < 0.0 ? -a : a; }
 
+#endif
+
+#if MODE == 1
 void dstep(inout vec2 a, inout vec2 b, vec2 ca, vec2 cb) {
   vec2 aa = dsMul(a, a), bb = dsMul(b, b), ab = dsMul(a, b);
   vec2 na, nb;
@@ -163,6 +190,123 @@ void main() {
   }
   outValue = 0u;
 }
+
+#endif
+
+#if MODE >= 2
+// ---------- perturbation against a reference orbit ----------
+uniform highp sampler2D uOrbit;   // Z_0, Z_1, ... as (re.hi, im.hi, re.lo, im.lo), ${ORBIT_TEX_W} per row
+uniform int uRefLen;              // number of stored reference points
+uniform vec2 uRefOffset;          // job centre - reference point (complex units), high part
+uniform vec2 uRefOffsetLo;        // ... low part (precise mode)
+uniform vec2 uStepLo;             // uStep = hi, this = lo (precise mode)
+
+vec4 refZ4(int m) { return texelFetch(uOrbit, ivec2(m % ${ORBIT_TEX_W}, m / ${ORBIT_TEX_W}), 0); }
+vec2 refZ(int m) { return refZ4(m).xy; }
+#endif
+
+#if MODE == 2
+// Fast mode: float32 deltas (used while moving).
+vec2 cmul(vec2 a, vec2 b) { return vec2(a.x * b.x - a.y * b.y, a.x * b.y + a.y * b.x); }
+
+// dz' = f(Z + dz) - f(Z) + dc
+vec2 pstep(vec2 Z, vec2 dz, vec2 dc) {
+#if FORMULA == 2
+  vec2 t = cmul(dz, 2.0 * Z + dz);                                 // tricorn: conj(z^2)
+  return vec2(t.x, -t.y) + dc;
+#elif FORMULA == 3
+  return cmul(dz, 3.0 * cmul(Z, Z) + 3.0 * cmul(Z, dz) + cmul(dz, dz)) + dc; // z^3
+#else
+  return cmul(dz, 2.0 * Z + dz) + dc;                              // z^2
+#endif
+}
+
+void main() {
+  vec2 dc = uRefOffset + (gl_FragCoord.xy - uHalfSize) * uStep;
+  // Same start as the other modes: z_1 = c, i.e. reference index 1 (Z_1 = C) and dz = dc.
+  int m = 1;
+  vec2 Zm = refZ(1);
+  vec2 dz = dc;
+  for (int n = 0; n < uMaxIter; n++) {
+    dz = pstep(Zm, dz, dc);
+    m++;
+    Zm = refZ(m);
+    vec2 z = Zm + dz;
+    float mag = dot(z, z);
+    if (mag > ESC2) { outValue = encode(n, mag); return; }
+    // Rebase (compare with max-norms: squares of tiny deltas would underflow).
+    vec2 az = abs(z), ad = abs(dz);
+    if (max(az.x, az.y) < max(ad.x, ad.y) || m >= uRefLen - 1) {
+      dz = z;
+      m = 0;
+      Zm = vec2(0.0);
+    }
+  }
+  outValue = 0u;
+}
+#endif
+
+#if MODE == 3
+// Precise mode (still frames): df64 deltas and a df64 reference orbit (~48 bits).
+// float32 deltas drift on long-lived pixels in chaotic areas (checked against BigInt).
+// Deltas are stored scaled, w = dz / uScale (uScale = 2^k near step * 2^24), so their
+// low parts never fall below float32's normal range (~1e-38), which GPUs flush to zero.
+uniform float uScale;      // S, a power of two
+uniform float uInvScale;   // 1 / S
+
+void cdMul(vec2 ar, vec2 ai, vec2 br, vec2 bi, out vec2 rr, out vec2 ri) {
+  rr = dsSub(dsMul(ar, br), dsMul(ai, bi));
+  ri = dsAdd(dsMul(ar, bi), dsMul(ai, br));
+}
+
+// w' = (f(Z + S w) - f(Z)) / S + wc, all df64 complex (re, im)
+void pstepD(vec2 Zr, vec2 Zi, inout vec2 wr, inout vec2 wi, vec2 cr, vec2 ci) {
+  vec2 dr = uScale * wr, di = uScale * wi;          // dz = S w (exact: S is a power of two)
+  vec2 tr, ti;
+#if FORMULA == 3
+  vec2 z2r, z2i, zdr, zdi, d2r, d2i;
+  cdMul(Zr, Zi, Zr, Zi, z2r, z2i);
+  cdMul(Zr, Zi, dr, di, zdr, zdi);
+  cdMul(dr, di, dr, di, d2r, d2i);
+  vec2 three = vec2(3.0, 0.0);
+  vec2 sr = dsAdd(dsAdd(dsMul(three, z2r), dsMul(three, zdr)), d2r);
+  vec2 si = dsAdd(dsAdd(dsMul(three, z2i), dsMul(three, zdi)), d2i);
+  cdMul(wr, wi, sr, si, tr, ti);                    // w (3Z^2 + 3Z dz + dz^2)
+#else
+  cdMul(wr, wi, dsAdd(2.0 * Zr, dr), dsAdd(2.0 * Zi, di), tr, ti); // w (2Z + dz)
+#if FORMULA == 2
+  ti = -ti;                                         // tricorn: conj
+#endif
+#endif
+  wr = dsAdd(tr, cr);
+  wi = dsAdd(ti, ci);
+}
+
+void main() {
+  // wc = dc / S; uRefOffset(+Lo) and uStep(+Lo) are already divided by S.
+  vec2 st = vec2(uStep, uStepLo.x);
+  vec2 cr = dsAdd(vec2(uRefOffset.x, uRefOffsetLo.x), dsMul(vec2(gl_FragCoord.x - uHalfSize.x, 0.0), st));
+  vec2 ci = dsAdd(vec2(uRefOffset.y, uRefOffsetLo.y), dsMul(vec2(gl_FragCoord.y - uHalfSize.y, 0.0), st));
+  int m = 1;
+  vec4 Z = refZ4(1);
+  vec2 wr = cr, wi = ci;
+  for (int n = 0; n < uMaxIter; n++) {
+    pstepD(Z.xz, Z.yw, wr, wi, cr, ci);
+    m++;
+    Z = refZ4(m);
+    vec2 dr = uScale * wr, di = uScale * wi;
+    vec2 zr = dsAdd(Z.xz, dr), zi = dsAdd(Z.yw, di);
+    float mag = zr.x * zr.x + zi.x * zi.x;
+    if (mag > ESC2) { outValue = encode(n, mag); return; }
+    if (max(abs(zr.x), abs(zi.x)) < max(abs(dr.x), abs(di.x)) || m >= uRefLen - 1) {
+      wr = uInvScale * zr;
+      wi = uInvScale * zi;
+      m = 0;
+      Z = vec4(0.0);
+    }
+  }
+  outValue = 0u;
+}
 #endif
 `;
 }
@@ -178,8 +322,7 @@ uniform vec3 uMap0;         // texel = screen * x + (y, z)
 uniform vec3 uMap1;
 uniform ivec2 uValid0;      // valid texel extent (width, rows); 0 = nothing
 uniform ivec2 uValid1;
-uniform float uMaxIter0;
-uniform float uMaxIter1;
+uniform vec2 uRange;        // escape counts mapped to the start and end of the palette
 uniform sampler2D uPalette;
 uniform float uScreenH;
 uniform float uBright;
@@ -187,15 +330,15 @@ out vec4 fragColor;
 
 vec3 insideColour() { return texture(uPalette, vec2(0.5 / 256.0, 0.5)).rgb; }
 
-vec3 colourOf(uint raw, float maxIter) {
+vec3 colourOf(uint raw) {
   if (raw == 0u) return insideColour();
   float v = float(raw - 1u) / 256.0;
-  float t = clamp(v / maxIter, 0.0, 1.0);
+  float t = clamp((v - uRange.x) / max(uRange.y - uRange.x, 1e-3), 0.0, 1.0);
   return min(texture(uPalette, vec2((t * 255.0 + 0.5) / 256.0, 0.5)).rgb * uBright, vec3(1.0));
 }
 
 // Bilinear: colour the 4 nearest texels, then blend (counts can't be filtered directly).
-bool sampleJob(usampler2D tex, vec3 map, ivec2 valid, float maxIter, vec2 sp, out vec3 col) {
+bool sampleJob(usampler2D tex, vec3 map, ivec2 valid, vec2 sp, out vec3 col) {
   col = vec3(0.0);
   if (valid.x <= 0 || valid.y <= 0) return false;
   vec2 q = sp * map.x + map.yz;
@@ -206,10 +349,10 @@ bool sampleJob(usampler2D tex, vec3 map, ivec2 valid, float maxIter, vec2 sp, ou
   ivec2 hi = valid - 1;
   ivec2 i0 = clamp(ivec2(fl), ivec2(0), hi);
   ivec2 i1 = clamp(ivec2(fl) + 1, ivec2(0), hi);
-  vec3 c00 = colourOf(texelFetch(tex, ivec2(i0.x, i0.y), 0).r, maxIter);
-  vec3 c10 = colourOf(texelFetch(tex, ivec2(i1.x, i0.y), 0).r, maxIter);
-  vec3 c01 = colourOf(texelFetch(tex, ivec2(i0.x, i1.y), 0).r, maxIter);
-  vec3 c11 = colourOf(texelFetch(tex, ivec2(i1.x, i1.y), 0).r, maxIter);
+  vec3 c00 = colourOf(texelFetch(tex, ivec2(i0.x, i0.y), 0).r);
+  vec3 c10 = colourOf(texelFetch(tex, ivec2(i1.x, i0.y), 0).r);
+  vec3 c01 = colourOf(texelFetch(tex, ivec2(i0.x, i1.y), 0).r);
+  vec3 c11 = colourOf(texelFetch(tex, ivec2(i1.x, i1.y), 0).r);
   col = mix(mix(c00, c10, f.x), mix(c01, c11, f.x), f.y);
   return true;
 }
@@ -217,9 +360,42 @@ bool sampleJob(usampler2D tex, vec3 map, ivec2 valid, float maxIter, vec2 sp, ou
 void main() {
   vec2 sp = vec2(gl_FragCoord.x, uScreenH - gl_FragCoord.y); // device px from top-left
   vec3 col;
-  if (sampleJob(uTex1, uMap1, uValid1, uMaxIter1, sp, col)) { fragColor = vec4(col, 1.0); return; }
-  if (sampleJob(uTex0, uMap0, uValid0, uMaxIter0, sp, col)) { fragColor = vec4(col, 1.0); return; }
+  if (sampleJob(uTex1, uMap1, uValid1, sp, col)) { fragColor = vec4(col, 1.0); return; }
+  if (sampleJob(uTex0, uMap0, uValid0, sp, col)) { fragColor = vec4(col, 1.0); return; }
   fragColor = vec4(insideColour(), 1.0);
+}`;
+
+// Max-reduction over 8x8 blocks: finds the pixel with the highest iteration count
+// (inside = highest of all) and its position, without reading the whole frame back.
+// Output RG32UI: R = key (raw count, inside -> 0xFFFFFFFF), G = pixel index y * width + x.
+const REDUCE_SRC = `#version 300 es
+precision highp float;
+precision highp int;
+precision highp usampler2D;
+uniform usampler2D uSrc;
+uniform ivec2 uSrcSize;     // valid area of the source
+uniform int uFirst;         // 1: source is the R32UI job texture; 0: an RG32UI reduction level
+uniform int uIndexW;        // job width, for the pixel index
+layout(location = 0) out highp uvec2 outVal;
+void main() {
+  ivec2 base = ivec2(gl_FragCoord.xy) * 8;
+  uvec2 best = uvec2(0u);
+  bool any = false;
+  for (int dy = 0; dy < 8; dy++) {
+    for (int dx = 0; dx < 8; dx++) {
+      ivec2 p = base + ivec2(dx, dy);
+      if (p.x >= uSrcSize.x || p.y >= uSrcSize.y) continue;
+      uvec2 v;
+      if (uFirst == 1) {
+        uint raw = texelFetch(uSrc, p, 0).r;
+        v = uvec2(raw == 0u ? 0xFFFFFFFFu : raw, uint(p.y * uIndexW + p.x));
+      } else {
+        v = texelFetch(uSrc, p, 0).rg;
+      }
+      if (!any || v.x > best.x) { best = v; any = true; }
+    }
+  }
+  outVal = best;
 }`;
 
 class FractalRenderer {
@@ -247,6 +423,30 @@ class FractalRenderer {
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+
+    // Perturbation: reference orbit texture, worker, and a small buffer for picking references.
+    this.orbitTex = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, this.orbitTex);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+    this.ref = null;         // {cx, cy (BigInt fixed), formula, len, escaped, maxIter, bits, improved}
+    this.refPending = null;  // request in flight
+    this.refSeq = 0;
+    this.improveStreak = 0;  // consecutive "better reference" requests (safety cap)
+    this.improveBlocked = false; // the last improvement didn't give a longer orbit: stop here
+    this.onChange = null;    // called when a reference arrives (the app requests a frame)
+    this.orbitWorker = new Worker('orbit-worker.js');
+    this.orbitWorker.onmessage = e => this._onRef(e.data);
+    this.orbitWorker.onerror = e => { console.error('orbit worker:', e.message); this.refPending = null; };
+    this.pick = null;        // {tex, fbo, w, h} small R32UI copy for the colour range
+    this.reduce = this._program(VERT_SRC, REDUCE_SRC);
+    this.reduceLevels = new Map(); // "w x h" -> {tex, fbo}
+
+    // Auto-contrast: the palette spans the lowest..highest escape count of the last finished
+    // frame (at shallow zoom that's about 0..maxIter, the original look). Eased, not jumped.
+    this.range = null;       // [lo, hi] used for drawing
+    this.rangeTarget = null;
+    this.rangeTime = 0;
   }
 
   // ── setup helpers ─────────────────────────────────────────────────────────
@@ -279,10 +479,10 @@ class FractalRenderer {
     return { p, u };
   }
 
-  _computeProgram(formula, df64) {
+  _computeProgram(formula, mode) {
     const id = FORMULA_IDS[formula] ?? 0;
-    const key = id + ':' + (df64 ? 1 : 0);
-    if (!this.programs.has(key)) this.programs.set(key, this._program(VERT_SRC, computeSource(id, df64)));
+    const key = id + ':' + mode;
+    if (!this.programs.has(key)) this.programs.set(key, this._program(VERT_SRC, computeSource(id, mode)));
     return this.programs.get(key);
   }
 
@@ -342,23 +542,36 @@ class FractalRenderer {
   get jobKey() { return this.job ? this.job.key : null; }
 
   /**
-   * Start rendering a view. view: {cx, cy, zoom}; res: 0–1 fraction of full resolution.
-   * The view is 4/zoom complex units wide across the full canvas width.
+   * Start rendering a view. view: {cx, cy (BigInt fixed point, bigfixed.js), zoom};
+   * res: 0–1 fraction of full resolution. The view is 4/zoom complex units wide across
+   * the full canvas width.
    */
   startJob(view, { res = 1, maxIter = 200, formula = 'mandelbrot', key = '' } = {}) {
     const tw = Math.max(1, Math.round(this.W * res));
     const th = Math.max(1, Math.round(this.H * res));
     const deviceStep = 4 / (view.zoom * this.W);
+    // Mode is decided by the full-resolution step so moving and still frames match.
+    // Perturbation: fast float32 deltas while moving, precise df64 deltas for still frames.
+    const mode = deviceStep >= DF64_STEP ? MODE_F32
+      : !PERTURB_FORMULAS.has(formula) ? MODE_DF64
+      : res < 1 ? MODE_PERTURB : MODE_PERTURB_DF;
     this.job = {
-      key, tw, th, formula,
+      key, tw, th, formula, mode,
+      cost: MODE_COST[mode],
       step: deviceStep * this.W / tw,
+      zoom: view.zoom,
       cx: view.cx, cy: view.cy,
       maxIter: Math.max(1, Math.round(maxIter)),
-      df64: deviceStep < DF64_STEP,  // decided by full-res step so moving and still frames match
       rowsDone: 0,
       started: performance.now(),
       res,
     };
+  }
+
+  /** True while the current job can't start because its reference orbit is being computed. */
+  get waitingForReference() {
+    const j = this.job;
+    return !!(j && (j.mode === MODE_PERTURB || j.mode === MODE_PERTURB_DF) && !this._refUsable(j));
   }
 
   /** Render up to `rows` more rows of the current job. Returns true if the job finished. */
@@ -366,9 +579,16 @@ class FractalRenderer {
     const j = this.job;
     if (!j) return false;
     const gl = this.gl;
+
+    const perturb = j.mode === MODE_PERTURB || j.mode === MODE_PERTURB_DF;
+    if (perturb && !this._refUsable(j)) {
+      if (!this.refPending) this._requestRef(j.cx, j.cy, j, false);
+      return false;
+    }
+
     const n = Math.max(1, Math.min(Math.ceil(rows), j.th - j.rowsDone));
     const slot = this.slots[1 - this.frontSlot];
-    const prog = this._computeProgram(j.formula, j.df64);
+    const prog = this._computeProgram(j.formula, j.mode);
 
     gl.bindFramebuffer(gl.FRAMEBUFFER, slot.fbo);
     gl.viewport(0, 0, j.tw, j.th);
@@ -376,13 +596,33 @@ class FractalRenderer {
     gl.scissor(0, j.rowsDone, j.tw, n);
     gl.useProgram(prog.p);
     gl.bindVertexArray(this.vao);
-    const hiX = Math.fround(j.cx), hiY = Math.fround(j.cy);
-    gl.uniform2f(prog.u.uCenterHi, hiX, hiY);
-    gl.uniform2f(prog.u.uCenterLo, j.cx - hiX, j.cy - hiY);
     gl.uniform1f(prog.u.uStep, j.step);
     gl.uniform2f(prog.u.uHalfSize, j.tw / 2, j.th / 2);
     gl.uniform1i(prog.u.uMaxIter, j.maxIter);
-    if (prog.u.uOne) gl.uniform1f(prog.u.uOne, 1.0);
+    if (perturb) {
+      j.refUsed = this.ref;
+      gl.activeTexture(gl.TEXTURE3);
+      gl.bindTexture(gl.TEXTURE_2D, this.orbitTex);
+      gl.uniform1i(prog.u.uOrbit, 3);
+      gl.uniform1i(prog.u.uRefLen, this.ref.len);
+      // Precise mode works on deltas scaled by 1/S (see the shader); fast mode unscaled.
+      const S = j.mode === MODE_PERTURB_DF ? 2 ** (Math.ceil(Math.log2(j.step)) + 24) : 1;
+      const ox = fxNum(j.cx - this.ref.cx) / S, oy = fxNum(j.cy - this.ref.cy) / S;
+      const st = j.step / S;
+      const oxh = Math.fround(ox), oyh = Math.fround(oy), sth = Math.fround(st);
+      gl.uniform2f(prog.u.uRefOffset, oxh, oyh);
+      gl.uniform1f(prog.u.uStep, st);
+      if (prog.u.uRefOffsetLo) gl.uniform2f(prog.u.uRefOffsetLo, ox - oxh, oy - oyh);
+      if (prog.u.uStepLo) gl.uniform2f(prog.u.uStepLo, st - sth, 0);
+      if (prog.u.uScale) { gl.uniform1f(prog.u.uScale, S); gl.uniform1f(prog.u.uInvScale, 1 / S); }
+      if (prog.u.uOne) gl.uniform1f(prog.u.uOne, 1.0);
+    } else {
+      const cx = fxNum(j.cx), cy = fxNum(j.cy);
+      const hiX = Math.fround(cx), hiY = Math.fround(cy);
+      gl.uniform2f(prog.u.uCenterHi, hiX, hiY);
+      gl.uniform2f(prog.u.uCenterLo, cx - hiX, cy - hiY);
+      if (prog.u.uOne) gl.uniform1f(prog.u.uOne, 1.0);
+    }
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     gl.disable(gl.SCISSOR_TEST);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
@@ -393,6 +633,10 @@ class FractalRenderer {
       this.front = j;
       this.frontSlot = 1 - this.frontSlot;
       this.job = null;
+      if (j.res === 1) {
+        this._measureRange(this._sample(j));
+        if (perturb) this._maybeImproveRef(j);
+      }
       return true;
     }
     return false;
@@ -402,9 +646,202 @@ class FractalRenderer {
     const A = (4 / (view.zoom * this.W)) / t.step;
     return [
       A,
-      (view.cx - t.cx) / t.step + t.tw / 2 - (this.W / 2) * A,
-      (view.cy - t.cy) / t.step + t.th / 2 - (this.H / 2) * A,
+      fxNum(view.cx - t.cx) / t.step + t.tw / 2 - (this.W / 2) * A,
+      fxNum(view.cy - t.cy) / t.step + t.th / 2 - (this.H / 2) * A,
     ];
+  }
+
+  // ── reference orbits (perturbation) ──────────────────────────────────────
+
+  static _bitsFor(zoom) {
+    return Math.max(64, Math.ceil(Math.log2(Math.max(zoom, 1) * REF_ZOOM_HEADROOM)) + REF_EXTRA_BITS);
+  }
+
+  _refUsable(j) {
+    const r = this.ref;
+    if (!r || r.formula !== j.formula) return false;
+    if (r.bits < Math.ceil(Math.log2(Math.max(j.zoom, 1))) + REF_EXTRA_BITS) return false;
+    if (!r.escaped && r.maxIter < j.maxIter) return false;
+    const width = 4 / j.zoom;
+    return Math.abs(fxNum(j.cx - r.cx)) <= REF_MAX_DIST * width &&
+           Math.abs(fxNum(j.cy - r.cy)) <= REF_MAX_DIST * width;
+  }
+
+  _requestRef(cx, cy, j, improved) {
+    const req = {
+      id: ++this.refSeq,
+      cx, cy,
+      fxBits: FX_BITS,
+      bits: FractalRenderer._bitsFor(j.zoom),
+      maxIter: Math.max(1000, Math.ceil(j.maxIter * 1.5)), // headroom for deeper zooms
+      formula: j.formula,
+    };
+    this.improveStreak = improved ? this.improveStreak + 1 : 0;
+    if (!improved) this.improveBlocked = false;
+    this.refPending = { ...req, improved };
+    this.orbitWorker.postMessage(req);
+  }
+
+  _onRef(d) {
+    const req = this.refPending;
+    if (!req || d.id !== req.id) return;
+    this.refPending = null;
+    // A "better" reference must live longer than the current one; otherwise keep the current
+    // one and stop improving (each improvement must make progress, so this always ends).
+    const prev = this.ref;
+    if (req.improved && prev && prev.formula === req.formula && d.escaped && d.len <= prev.len) {
+      this.improveBlocked = true;
+      return;
+    }
+    const gl = this.gl;
+    const rows = Math.ceil(d.len / ORBIT_TEX_W);
+    const data = new Float32Array(ORBIT_TEX_W * rows * 4);
+    data.set(d.orbit);
+    gl.bindTexture(gl.TEXTURE_2D, this.orbitTex);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, ORBIT_TEX_W, rows, 0, gl.RGBA, gl.FLOAT, data);
+    this.ref = {
+      cx: req.cx, cy: req.cy, formula: req.formula, bits: req.bits, maxIter: req.maxIter,
+      len: d.len, escaped: d.escaped, improved: req.improved, ms: d.ms,
+    };
+    if (req.improved && this.front) this.front.key = ''; // re-render the frame with the better reference
+    if (this.onChange) this.onChange();
+  }
+
+  /**
+   * If a pixel outlives the reference (the reference escaped earlier than some pixel), make
+   * the longest-living pixel (ideally one inside the set) the new reference and re-render.
+   * Pixels that outlive the reference rebase onto large values and lose their precision
+   * (visible as noisy or wrong patches); with the longest-living pixel as reference none can.
+   */
+  _maybeImproveRef(j) {
+    const r = j.refUsed;
+    if (!r || !r.escaped || this.refPending || r !== this.ref) return;
+    if (this.improveBlocked || this.improveStreak >= 16) return;
+    const best = this._maxPixel(j);
+    if (!best) return;
+    const refIters = r.len - 3; // escape index of the reference in encode()'s "n" convention
+    const outlives = best.raw === 0 || (best.raw - 1) / 256 > refIters + 1;
+    if (!outlives) return;
+    const ox = (best.x + 0.5 - j.tw / 2) * j.step;
+    const oy = (best.y + 0.5 - j.th / 2) * j.step;
+    const ncx = j.cx + fx(ox), ncy = j.cy + fx(oy);
+    // Already using (almost) that point: GPU and reference disagree slightly; stop here.
+    if (Math.abs(fxNum(ncx - r.cx)) < j.step && Math.abs(fxNum(ncy - r.cy)) < j.step) return;
+    this._requestRef(ncx, ncy, j, true);
+  }
+
+  _reduceLevel(w, h) {
+    const key = w + 'x' + h;
+    if (!this.reduceLevels.has(key)) {
+      const gl = this.gl;
+      const tex = gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D, tex);
+      gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RG32UI, w, h);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+      const fbo = gl.createFramebuffer();
+      gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+      this.reduceLevels.set(key, { tex, fbo });
+    }
+    return this.reduceLevels.get(key);
+  }
+
+  /** Exact longest-living pixel of the (just finished) front job: {raw, x, y}; raw 0 = inside. */
+  _maxPixel(j) {
+    const gl = this.gl;
+    const { p, u } = this.reduce;
+    gl.useProgram(p);
+    gl.bindVertexArray(this.vao);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.uniform1i(u.uSrc, 0);
+    gl.uniform1i(u.uIndexW, j.tw);
+    let srcTex = this.slots[this.frontSlot].tex, w = j.tw, h = j.th, first = 1;
+    do {
+      const nw = Math.ceil(w / 8), nh = Math.ceil(h / 8);
+      const lvl = this._reduceLevel(nw, nh);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, lvl.fbo);
+      gl.viewport(0, 0, nw, nh);
+      gl.bindTexture(gl.TEXTURE_2D, srcTex);
+      gl.uniform2i(u.uSrcSize, w, h);
+      gl.uniform1i(u.uFirst, first);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+      srcTex = lvl.tex; w = nw; h = nh; first = 0;
+    } while (w * h > 64);
+    const buf = new Uint32Array(w * h * 4);
+    gl.readPixels(0, 0, w, h, gl.RGBA_INTEGER, gl.UNSIGNED_INT, buf);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    let bestKey = -1, bestIdx = 0;
+    for (let i = 0; i < w * h; i++) {
+      if (buf[i * 4] > bestKey) { bestKey = buf[i * 4]; bestIdx = buf[i * 4 + 1]; }
+    }
+    if (bestKey <= 0) return null;
+    return { raw: bestKey === 0xFFFFFFFF ? 0 : bestKey, x: bestIdx % j.tw, y: Math.floor(bestIdx / j.tw) };
+  }
+
+  /** Nearest-neighbour downsample of the (just finished) front job: {buf (RGBA uint), w, h}. */
+  _sample(j) {
+    const gl = this.gl;
+    const sw = Math.min(j.tw, 384), sh = Math.max(1, Math.round(j.th * sw / j.tw));
+    if (!this.pick || this.pick.w !== sw || this.pick.h !== sh) {
+      if (this.pick) { gl.deleteTexture(this.pick.tex); gl.deleteFramebuffer(this.pick.fbo); }
+      const tex = gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D, tex);
+      gl.texStorage2D(gl.TEXTURE_2D, 1, gl.R32UI, sw, sh);
+      const fbo = gl.createFramebuffer();
+      gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+      this.pick = { tex, fbo, w: sw, h: sh };
+    }
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, this.slots[this.frontSlot].fbo);
+    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, this.pick.fbo);
+    gl.blitFramebuffer(0, 0, j.tw, j.th, 0, 0, sw, sh, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.pick.fbo);
+    const buf = new Uint32Array(sw * sh * 4);
+    gl.readPixels(0, 0, sw, sh, gl.RGBA_INTEGER, gl.UNSIGNED_INT, buf);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    return { buf, w: sw, h: sh };
+  }
+
+  // ── colour range (auto-contrast) ─────────────────────────────────────────
+
+  _measureRange(sample) {
+    const { buf } = sample;
+    let lo = Infinity, hi = -Infinity;
+    for (let i = 0; i < buf.length; i += 4) {
+      const raw = buf[i];
+      if (raw === 0) continue;
+      const v = (raw - 1) / 256;
+      if (v < lo) lo = v;
+      if (v > hi) hi = v;
+    }
+    if (lo === Infinity) return;            // nothing escaped: keep the current range
+    if (hi - lo < 1) hi = lo + 1;
+    this.rangeTarget = [lo, hi];
+    if (!this.range) this.range = [lo, hi];
+  }
+
+  _updateRange(job) {
+    const now = performance.now();
+    const dt = Math.min(now - (this.rangeTime || now), 100);
+    this.rangeTime = now;
+    if (!this.range) {
+      // No frame measured yet: the original mapping, 0..maxIter.
+      return [0, job ? job.maxIter : 200];
+    }
+    if (this.rangeTarget) {
+      const a = 1 - Math.exp(-dt / 180);  // ~0.5 s ease
+      for (let k = 0; k < 2; k++) this.range[k] += (this.rangeTarget[k] - this.range[k]) * a;
+    }
+    return this.range;
+  }
+
+  /** True while the colour range is still easing towards its new value. */
+  get colourEasing() {
+    if (!this.range || !this.rangeTarget) return false;
+    const span = Math.max(this.rangeTarget[1] - this.rangeTarget[0], 1);
+    return Math.abs(this.range[0] - this.rangeTarget[0]) > span * 0.002 ||
+           Math.abs(this.range[1] - this.rangeTarget[1]) > span * 0.002;
   }
 
   /** Draw the current state to the screen for `view`. */
@@ -430,17 +867,16 @@ class FractalRenderer {
     if (f) {
       gl.uniform3fv(u.uMap0, this._map(f, view));
       gl.uniform2i(u.uValid0, f.tw, f.th);
-      gl.uniform1f(u.uMaxIter0, f.maxIter);
     } else {
       gl.uniform2i(u.uValid0, 0, 0);
     }
     if (j && j.rowsDone > 0) {
       gl.uniform3fv(u.uMap1, this._map(j, view));
       gl.uniform2i(u.uValid1, j.tw, j.rowsDone);
-      gl.uniform1f(u.uMaxIter1, j.maxIter);
     } else {
       gl.uniform2i(u.uValid1, 0, 0);
     }
+    gl.uniform2fv(u.uRange, this._updateRange(f || j));
     gl.uniform1f(u.uScreenH, this.H);
     gl.uniform1f(u.uBright, ESCAPED_BRIGHTNESS);
     gl.drawArrays(gl.TRIANGLES, 0, 3);

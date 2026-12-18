@@ -456,3 +456,10 @@ select:focus {
     grid-column: span 3;
   }
 }
+/* Deep-zoom coordinates are long: let the position wrap instead of being cut off */
+#div-pos {
+  white-space: normal;
+  word-break: break-all;
+  font-family: ui-monospace, 'SFMono-Regular', Menlo, monospace;
+  font-size: 11px;
+}

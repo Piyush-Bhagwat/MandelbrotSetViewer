@@ -5,17 +5,31 @@ Read this before starting any task. Log every change here (see the rules in [CLA
 ## Current status
 
 - GPU rendering with WebGL2 (no p5, no CPU worker), smooth colouring, 7 formulas, 7 palettes, gallery of presets, save to `localStorage`.
-- Phase 0 and Phase 1 (GPU renderer) are committed on `main` (not pushed).
+- Phase 0, Phase 1 (GPU renderer) and Phase 2 (perturbation deep zoom to 1e31) are committed on `main` (not pushed).
 - Owner decisions (2026-12-18): deep zoom target is ~1e30 (Phase 2); Phase 3 (deeper) is not needed for now. Smoother animations and controls for trackpad, keyboard and phone are required (Phase 4 in CLAUDE.md).
 
 ## Next up
 
-- Phase 2: perturbation deep zoom to ~1e30 (df64 currently stops at ~1e12).
 - Phase 4: smooth fly-to path, trackpad two-finger pan, keyboard-only pan, phone layout and buttons, Julia preview and the rest.
 
 ## Change log
 
 Newest first. Format: date – what and why – files – open points.
+
+### 2026-12-18 – Phase 2: perturbation deep zoom (to ~1e31)
+- Research (sources: mrob.com perturbation pages, fractalshades docs, Ultra Fractal notes, mathr.co.uk deep-zoom articles, WebGL perturbation write-ups, munsocket/deep-mandelbrot): one reference orbit in high precision + per-pixel float deltas, with Zhuoran's rebasing for glitches; `abs()` formulas need "diffabs" and are not covered.
+- View centre is now a `BigInt` fixed-point number (320 fractional bits, new `bigfixed.js`); all motion goes through `panBy` / double offsets. Saved spots store the centre as a decimal string with as many digits as the zoom needs.
+- New `orbit-worker.js`: computes the reference orbit Z_0, Z_1 … in BigInt (precision = log2(zoom) + 96 bits), output as hi/lo float32 pairs. Uploaded as an RGBA32F texture.
+- New shader modes in `renderer.js`: `MODE_PERTURB` (float32 deltas, used while moving) and `MODE_PERTURB_DF` (df64 deltas, scaled by a power of two so tiny deltas don't underflow; used for still frames). Formulas: Mandelbrot, Tricorn, Power 3. Rebasing when |Z+dz| < |dz| or the reference ends. Max zoom 1e31 for these, 1.2e14 (df64) for the others.
+- Reference management: reused while it matches the formula and has enough bits and iterations and is near the view; otherwise a new one is requested (new jobs wait for it). If a pixel outlives the reference, the longest-living pixel (found with a GPU max-reduction, exact) becomes the new reference and the frame is redrawn; it stops when a new reference isn't longer (and after 16 tries at most).
+- Auto-contrast colouring: the palette spans the min..max escape count of the last full frame (eased over ~180 ms), so deep views with a narrow count range aren't one flat colour.
+- Render time stat now measured when the GPU work actually finished (next frame), not when it was submitted.
+- Why the precise mode: float32 deltas matched exact BigInt maths on only 50–60% of pixels in chaotic areas at 1e22–1e23 (long-lived pixels drift). With df64 deltas: 100%.
+- Checked in the browser against an independent per-pixel BigInt iteration: Mandelbrot c = i at 1e30 100% exact; chaotic Mandelbrot spot at 1e23 100% exact, at 9e29 90% exact / 100% within one iteration; Power 3 at 1e22 100%; Tricorn at 1e15 and 1e19 100%. Zoom 1 looks as before. No console errors.
+- Cost: still frames at deep zoom take ~0.7–3 s on this GPU (df64 is ~7× slower than float32 deltas); moving stays responsive with the fast mode.
+- Not checked: the gallery fly-to at deep zoom by hand, real mouse/trackpad/phone feel, weak GPUs, very long orbits (> ~50k iterations, texture height).
+- Known limits: Burning Ship, Perpendicular, Omlet and Linear stay at df64 (1.2e14). No series approximation / BLA, so very high iteration counts are slow.
+- Files: `bigfixed.js`, `orbit-worker.js` (new); `renderer.js`, `app.js`, `index.html`, `style.css`, `CLAUDE.md`, `progress.md`.
 
 ### 2026-12-18 – Phase 1: WebGL2 GPU renderer
 - New `renderer.js` (`FractalRenderer`): the iteration loop runs in a WebGL2 fragment shader. Compute pass writes a smooth iteration count (fixed point in an R32UI texture, 0 = inside); display pass colours it through a 256-texel palette texture. Changing the palette no longer recalculates anything.

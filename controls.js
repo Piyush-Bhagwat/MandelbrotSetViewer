@@ -11,16 +11,16 @@ let navOpen = true;
 //   gallery.innerHTML += `<option value=${i}>${locations[i].name}</option>`
 // }
 function rebuildGallery() {
-  console.log("[rebuilding gallery]")
+  const keep = gallery.value;
   gallery.innerHTML = '';
   locations
     .filter(loc => !loc.formula || loc.formula === currentFormula)
-    .forEach((loc, i) => {
-      console.log(loc.name)
-      gallery.innerHTML += `<option value="${loc.name}">${loc.name}</option>`;
+    .forEach(loc => {
+      const o = document.createElement('option');
+      o.value = o.textContent = loc.name;
+      gallery.appendChild(o);
     });
-
-  
+  if ([...gallery.options].some(o => o.value === keep)) gallery.value = keep;
 }
 
 function muteAudio() {
@@ -29,7 +29,7 @@ function muteAudio() {
     // STAY.mp3 is not in the repo (see .gitignore), so it may be missing.
     stay.play().then(() => {
       isMute = false;
-      muteBtn.innerHTML = 'Mute';
+      muteBtn.innerHTML = 'Music off';
     }).catch(() => {
       muteBtn.innerHTML = 'No music';
       muteBtn.disabled = true;
@@ -37,15 +37,15 @@ function muteAudio() {
   } else {
     stay.pause();
     isMute = true;
-    muteBtn.innerHTML = 'Unmute';
+    muteBtn.innerHTML = 'Music';
 
   }
 }
 
 function saveLocation() {
   const loc = getLocation();
-  console.log(loc);
-  const name = prompt("Location Name: ");
+  const name = prompt("Name this spot:");
+  if (!name) return;
   loc.name = name;
 
   locations.push({ ...loc, formula: currentFormula });
@@ -55,11 +55,15 @@ function saveLocation() {
  rebuildGallery();
 }
 
-function toggleNav() {
-  rebuildGallery();
-  document.getElementById('panel').classList.toggle('hidden');
-  //   document.getElementById('navBtn').classList.toggle('hidden');
+function toggleNav(open) {
+  const panel = document.getElementById('panel');
+  navOpen = typeof open === 'boolean' ? open : panel.classList.contains('hidden');
+  panel.classList.toggle('hidden', !navOpen);
+  document.getElementById('navBtn').classList.toggle('hidden', navOpen);
 }
+// Phones start with the panel closed, so the fractal gets the whole screen.
+if (window.matchMedia('(max-width: 600px)').matches) toggleNav(false);
+else toggleNav(true);
 // in controls.js
 document.getElementById('panel').addEventListener('click', e => e.stopPropagation());
 function toggleInfo() {
@@ -82,3 +86,6 @@ document.addEventListener("click", (e) => {
 });
 
 rebuildGallery();
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape') document.getElementById('infoModal').classList.remove('show');
+});

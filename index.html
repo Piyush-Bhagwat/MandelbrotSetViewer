@@ -2,8 +2,10 @@
 <html lang="en">
 
 <head>
-  <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
-  <link rel="stylesheet" type="text/css" href="style.css" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no, viewport-fit=cover">
+  <title>Mandelbrot Explorer</title>
+  <meta name="theme-color" content="#000000">
+  <link rel="stylesheet" type="text/css" href="style.css?v=12" />
   <meta charset="utf-8" />
 </head>
 
@@ -71,99 +73,186 @@
   <canvas id="view"></canvas>
   <canvas id="overlay"></canvas>
   <div id="fatal"></div>
+  <div id="progress"></div>
+  <div id="toast" role="status"></div>
+  <div id="orbitChip" class="chip" role="status">
+    <span class="chip-dot"></span><span id="orbitInfo">Orbit</span>
+    <button onclick="clearOrbit()" title="Clear the orbit (C or Esc)">Clear ×</button>
+  </div>
   <main>
-    <button class="nav-btn" id="navBtn" onclick="toggleNav()">Explorer</button>
+    <button class="nav-btn" id="navBtn" onclick="toggleNav()" aria-label="Open the explorer panel">☰ Explorer</button>
+
     <div class="credits">made by <a href="https://piyushs-portfolio.netlify.app/" target="_blank">abNORMAL</a></div>
+
     <div class="panel" id="panel">
       <div class="panel-header">
-        <span class="panel-title">Mandelbrot</span>
-
+        <span class="panel-title">Mandelbrot Explorer</span>
         <div class="header-actions">
-          <button class="info-btn" onclick="toggleInfo()">i</button>
-          <button class="close-btn" onclick="toggleNav()">×</button>
+          <button class="info-btn" onclick="toggleInfo()" title="What is this?">i</button>
+          <button class="close-btn" onclick="toggleNav()" title="Hide panel (h)">×</button>
         </div>
       </div>
 
-      <div class="stats section">
-        <div class="stat">
-          <div class="stat-label">Zoom</div>
-          <div class="stat-value" id="div-zoom">1.000e+0</div>
+      <div class="panel-body">
+        <div class="stats section">
+          <div class="stat">
+            <div class="stat-label">Zoom</div>
+            <div class="stat-value" id="div-zoom">1.000e+0</div>
+          </div>
+          <div class="stat">
+            <div class="stat-label">Iterations</div>
+            <div class="stat-value" id="div-iter">200</div>
+          </div>
+          <div class="stat">
+            <div class="stat-label">Render</div>
+            <div class="stat-value" id="div-render">— ms</div>
+          </div>
+          <div class="stat wide">
+            <div class="stat-label">Position <button class="link-btn" onclick="copyLink()" title="Copy a link to this exact view">copy link</button></div>
+            <div class="stat-value" id="div-pos">-0.5, 0</div>
+          </div>
         </div>
-        <div class="stat">
-          <div class="stat-label">Iterations</div>
-          <div class="stat-value" id="div-iter">200</div>
+
+        <div class="section">
+          <div class="field">
+            <label class="section-label" for="formulaSelect">Formula</label>
+            <select id="formulaSelect" onchange="setFormula(this.value)">
+              <option value="mandelbrot">Mandelbrot</option>
+              <option value="burning">Burning Ship</option>
+              <option value="tricorn">Tricorn</option>
+              <option value="omlet">Omlet</option>
+              <option value="power3">Power 3</option>
+              <option value="perpendicular">Perpendicular</option>
+              <option value="linear">Linear Term</option>
+            </select>
+          </div>
+          <div class="field">
+            <label class="section-label" for="colorSelect">Colour</label>
+            <select id="colorSelect" onchange="setPalette(this.value)">
+              <option value="original">Original</option>
+              <option value="pastel">Pastel</option>
+              <option value="bnw">Black &amp; White</option>
+              <option value="ocean">Deep Ocean</option>
+              <option value="lava">Lava</option>
+              <option value="synthwave">Synthwave</option>
+              <option value="forest">Forest</option>
+            </select>
+          </div>
+          <label class="toggle-row" for="juliaToggle">
+            <span>Julia preview <kbd>J</kbd></span>
+            <input type="checkbox" id="juliaToggle" class="switch" onchange="toggleJulia(this.checked)">
+          </label>
+          <div class="slider-row">
+            <label for="brightness">Brightness</label>
+            <input type="range" id="brightness" min="-1" max="2" step="0.05" value="0.5" oninput="setBrightness(this.value)">
+          </div>
+          <div class="slider-row">
+            <label for="detail">Detail <span id="detail-val" class="hint">×1.0</span></label>
+            <input type="range" id="detail" min="-1" max="3" step="0.05" value="0" oninput="setDetail(this.value)"
+              title="More iterations: sharper near the set, slower">
+          </div>
         </div>
-        <div class="stat">
-          <div class="stat-label">Render</div>
-          <div class="stat-value" id="div-render">— ms</div>
+
+        <div class="section">
+          <label class="section-label" for="gallery">Gallery</label>
+          <div class="go-row">
+            <select id="gallery"></select>
+            <button class="btn go" onclick="setLocation()">Fly →</button>
+          </div>
+          <div class="btn-row">
+            <button class="btn" id="save" onclick="saveLocation()">Save spot</button>
+            <button class="btn" onclick="takeSnap()">Snapshot</button>
+            <button class="btn" onclick="muteAudio()" id="muteBtn">Music</button>
+          </div>
         </div>
-        <div class="stat wide">
-          <div class="stat-label">Position</div>
-          <div class="stat-value" id="div-pos">-0.5, 0</div>
-        </div>
+
+        <details class="section help" id="gotoBox" ontoggle="if (this.open) fillGoto()">
+          <summary class="section-label">Go to coordinates</summary>
+          <form class="goto" onsubmit="event.preventDefault(); gotoCoords()" autocomplete="off">
+            <label for="gotoX">Real (x)</label>
+            <input id="gotoX" type="text" inputmode="decimal" spellcheck="false" placeholder="-0.743643887037158704752">
+            <label for="gotoY">Imaginary (y)</label>
+            <input id="gotoY" type="text" inputmode="decimal" spellcheck="false" placeholder="0.131825904205311970493">
+            <label for="gotoZ">Zoom</label>
+            <input id="gotoZ" type="text" inputmode="decimal" spellcheck="false" placeholder="1e10">
+            <p class="goto-hint">Paste "x, y" or "x + yi" into the first box to fill both. Zoom 1 = 4 units across the screen width.</p>
+            <div class="btn-row two">
+              <button type="button" class="btn" onclick="fillGoto()">Use current</button>
+              <button type="submit" class="btn go">Fly there →</button>
+            </div>
+          </form>
+        </details>
+
+        <details class="section help">
+          <summary class="section-label">Controls</summary>
+          <div class="help-group">
+            <div class="help-title">Mouse</div>
+            <div class="help-row"><span>Pan</span><span class="hint">drag</span></div>
+            <div class="help-row"><span>Zoom</span><span class="hint">wheel · double-click</span></div>
+            <div class="help-row"><span>Centre a point</span><span class="hint">click</span></div>
+            <div class="help-row"><span>Orbit of a point</span><span class="hint"><kbd>⇧</kbd> + click</span></div>
+          </div>
+          <div class="help-group">
+            <div class="help-title">Trackpad</div>
+            <div class="help-row"><span>Pan</span><span class="hint">two-finger scroll</span></div>
+            <div class="help-row"><span>Zoom</span><span class="hint">pinch</span></div>
+          </div>
+          <div class="help-group">
+            <div class="help-title">Keyboard</div>
+            <div class="help-row"><span>Pan</span><span class="hint"><kbd>←</kbd><kbd>↑</kbd><kbd>↓</kbd><kbd>→</kbd> · <kbd>A</kbd><kbd>D</kbd></span></div>
+            <div class="help-row"><span>Zoom</span><span class="hint"><kbd>+</kbd> <kbd>−</kbd></span></div>
+            <div class="help-row"><span>Fly, mouse steers</span><span class="hint"><kbd>W</kbd> <kbd>S</kbd></span></div>
+            <div class="help-row"><span>Faster</span><span class="hint">hold <kbd>⇧</kbd></span></div>
+            <div class="help-row"><span>Zoom out · stop</span><span class="hint"><kbd>R</kbd> · <kbd>Esc</kbd></span></div>
+            <div class="help-row"><span>Panel · full screen · snapshot</span><span class="hint"><kbd>H</kbd> <kbd>F</kbd> <kbd>P</kbd></span></div>
+            <div class="help-row"><span>Julia preview · clear orbit</span><span class="hint"><kbd>J</kbd> <kbd>C</kbd></span></div>
+          </div>
+          <div class="help-group">
+            <div class="help-title">Touch</div>
+            <div class="help-row"><span>Pan · zoom</span><span class="hint">drag · pinch</span></div>
+            <div class="help-row"><span>Centre · zoom ×2</span><span class="hint">tap · double-tap</span></div>
+          </div>
+          <div class="slider-row">
+            <label for="scrollMode">Scroll does</label>
+            <select id="scrollMode" onchange="setScrollMode(this.value)">
+              <option value="auto">Auto (wheel zooms, trackpad pans)</option>
+              <option value="zoom">Always zoom</option>
+              <option value="pan">Always pan</option>
+            </select>
+          </div>
+        </details>
+
+        <div class="panel-foot">also thanks to claude and gpt :)</div>
       </div>
-
-      <div class="section">
-        <div class="section-label">Controls</div>
-        <div class="controls-grid">
-          <div class="control-row"><span>Zoom</span><span class="hint">scroll</span></div>
-          <div class="control-row"><span>Pan</span><span class="hint">drag</span></div>
-          <div class="control-row"><span>Zoom ×2</span><span class="hint">dbl-click</span></div>
-          <div class="control-row"><span>Orbit</span><kbd>⇧</kbd><span class="hint">+click</span></div>
-          <div class="control-row"><span>Reset</span><kbd>r</kbd></div>
-          <div class="control-row"><span>Snap</span><kbd>p</kbd></div>
-        </div>
-      </div>
-
-      <div class="section">
-        <div class="section-label">Formula</div>
-        <select id="formulaSelect" onchange="setFormula(this.value)">
-          <option value="mandelbrot">Mandelbrot</option>
-          <option value="burning">Burning Ship</option>
-          <option value="tricorn">Tricorn</option>
-          <option value="omlet">Omlet</option>
-          <option value="power3">Power 3</option>
-          <option value="perpendicular">Perpendicular</option>
-          <option value="linear">Linear Term</option>
-        </select>
-
-        <div class="section-label" style="margin-top:8px">Color</div>
-        <select id="colorSelect" onchange="setPalette(this.value)">
-          <option value="original">Original</option>
-          <option value="pastel">Pastel</option>
-          <option value="bnw">Black & White</option>
-          <option value="ocean">Deep Ocean</option>
-          <option value="lava">Lava</option>
-          <option value="synthwave">Synthwave</option>
-          <option value="forest">Forest</option>
-        </select>
-      </div>
-
-      <div class="section">
-        <div class="section-label">Gallery</div>
-        <select id="gallery"></select>
-        <div class="btn-row">
-          <button class="btn" onclick="muteAudio()" id="muteBtn">Unmute</button>
-          <button class="btn" onclick="takeSnap()">Snap</button>
-          <button class="btn" id="save" onclick="saveLocation()">Save</button>
-          <button class="btn go" onclick="setLocation()">Go →</button>
-        </div>
-      </div>
-
-      <div class="credits"></div>also thanks to claude and gpt :)
     </div>
+    <div id="julia" class="julia" aria-label="Julia set preview">
+      <div class="julia-head">
+        <span>Julia set</span>
+        <button onclick="toggleJulia(false)" title="Turn off (J)" aria-label="Turn off the Julia preview">×</button>
+      </div>
+      <div class="julia-canvas"></div>
+      <div class="julia-c" id="julia-c">c = 0</div>
     </div>
+
+    <div class="zoom-ctrl" aria-label="View controls">
+      <button onclick="zoomButton(2)" title="Zoom in (+)" aria-label="Zoom in">+</button>
+      <button onclick="zoomButton(0.5)" title="Zoom out (−)" aria-label="Zoom out">−</button>
+      <button onclick="goHome()" title="Back to the start" aria-label="Back to the start">⌂</button>
+      <button onclick="toggleFullscreen()" title="Full screen (f)" aria-label="Full screen" class="fs-btn">⛶</button>
+    </div>
+
   </main>
 
   <audio id="stay" src="./STAY.mp3" loop></audio>
 
-  <script src="formulas.js"></script>
-  <script src="palettes.js"></script>
-  <script src="data.js"></script>
-  <script src="controls.js"></script>
-  <script src="bigfixed.js"></script>
-  <script src="renderer.js"></script>
-  <script src="app.js"></script>
+  <script src="formulas.js?v=12"></script>
+  <script src="palettes.js?v=12"></script>
+  <script src="data.js?v=12"></script>
+  <script src="controls.js?v=12"></script>
+  <script src="bigfixed.js?v=12"></script>
+  <script src="renderer.js?v=12"></script>
+  <script src="julia.js?v=12"></script>
+  <script src="app.js?v=12"></script>
 </body>
 
 </html>

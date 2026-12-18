@@ -45,6 +45,29 @@ function maxZoomFor(formula) {
 }
 const ESCAPED_BRIGHTNESS = 1.25; // the CPU renderer brightened escaped pixels by ~1.1–1.4
 
+// One step z -> f(z) + c of every formula in float32, selected by FORMULA (see FORMULA_IDS).
+// Shared by the main float32 shader and the Julia preview (julia.js). The same formulas are in
+// df64 (dstep below) and on the CPU (formulas.js): change them together.
+const FSTEP_F32 = `vec2 fstep(vec2 z, vec2 c) {
+  float a = z.x, b = z.y;
+#if FORMULA == 1
+  return vec2(a * a - b * b, 2.0 * abs(a) * abs(b)) + c;      // burning ship
+#elif FORMULA == 2
+  return vec2(a * a - b * b, -2.0 * a * b) + c;               // tricorn
+#elif FORMULA == 3
+  return vec2(a * a * a - 3.0 * a * b * b, 3.0 * a * a * b - b * b * b) + c; // power 3
+#elif FORMULA == 4
+  return vec2(a * a - b * b, -2.0 * abs(a) * b) + c;          // perpendicular
+#elif FORMULA == 5
+  return vec2(a * a - b * b, a * b) + c;                      // omlet
+#elif FORMULA == 6
+  return vec2(a * a - b * b + a, 2.0 * a * b + b) + c;        // linear term
+#else
+  return vec2(a * a - b * b, 2.0 * a * b) + c;                // mandelbrot
+#endif
+}
+`;
+
 const VERT_SRC = `#version 300 es
 void main() {
   vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2));
@@ -82,25 +105,7 @@ uint encode(int n, float mag2) {
 
 #if MODE == 0
 // ---------- float32 ----------
-vec2 fstep(vec2 z, vec2 c) {
-  float a = z.x, b = z.y;
-#if FORMULA == 1
-  return vec2(a * a - b * b, 2.0 * abs(a) * abs(b)) + c;      // burning ship
-#elif FORMULA == 2
-  return vec2(a * a - b * b, -2.0 * a * b) + c;               // tricorn
-#elif FORMULA == 3
-  return vec2(a * a * a - 3.0 * a * b * b, 3.0 * a * a * b - b * b * b) + c; // power 3
-#elif FORMULA == 4
-  return vec2(a * a - b * b, -2.0 * abs(a) * b) + c;          // perpendicular
-#elif FORMULA == 5
-  return vec2(a * a - b * b, a * b) + c;                      // omlet
-#elif FORMULA == 6
-  return vec2(a * a - b * b + a, 2.0 * a * b + b) + c;        // linear term
-#else
-  return vec2(a * a - b * b, 2.0 * a * b) + c;                // mandelbrot
-#endif
-}
-
+${FSTEP_F32}
 void main() {
   vec2 off = (gl_FragCoord.xy - uHalfSize) * uStep;
   vec2 c = (uCenterHi + off) + uCenterLo;
@@ -311,6 +316,15 @@ void main() {
 `;
 }
 
+// Colouring: histogram matching. The escape counts of the last full frame are measured at the
+// quantiles COLOUR_P, and quantile p is drawn at palette position COLOUR_T[p]. COLOUR_T is the
+// distribution of the classic view (Mandelbrot at zoom 1, t = count / maxIter), so the home view
+// keeps its original look and every deep view gets the same balance of dark and bright, however
+// narrow or wide its range of counts is. Brightness b bends it: t' = t ^ (1 / 2^b).
+const COLOUR_P = [0, .05, .1, .2, .3, .4, .5, .6, .7, .8, .85, .9, .93, .95, .97, .98, .99, .995, .998, .999, 1];
+const COLOUR_T = [0.013, 0.0143, 0.0149, 0.0158, 0.0168, 0.0179, 0.0191, 0.0207, 0.0232, 0.0276, 0.0316,
+  0.0389, 0.0476, 0.0583, 0.0816, 0.1098, 0.1826, 0.3046, 0.5193, 0.6753, 0.9963];
+
 const DISPLAY_SRC = `#version 300 es
 precision highp float;
 precision highp int;
@@ -322,7 +336,8 @@ uniform vec3 uMap0;         // texel = screen * x + (y, z)
 uniform vec3 uMap1;
 uniform ivec2 uValid0;      // valid texel extent (width, rows); 0 = nothing
 uniform ivec2 uValid1;
-uniform vec2 uRange;        // escape counts mapped to the start and end of the palette
+uniform float uStopV[${COLOUR_P.length}]; // escape counts at fixed quantiles of the last full frame ...
+uniform float uStopT[${COLOUR_P.length}]; // ... and the palette position each one maps to
 uniform sampler2D uPalette;
 uniform float uScreenH;
 uniform float uBright;
@@ -333,7 +348,18 @@ vec3 insideColour() { return texture(uPalette, vec2(0.5 / 256.0, 0.5)).rgb; }
 vec3 colourOf(uint raw) {
   if (raw == 0u) return insideColour();
   float v = float(raw - 1u) / 256.0;
-  float t = clamp((v - uRange.x) / max(uRange.y - uRange.x, 1e-3), 0.0, 1.0);
+  // Piecewise-linear count -> palette position through the quantile stops.
+  float t = uStopT[0] * clamp(v / max(uStopV[0], 1e-3), 0.0, 1.0);
+  for (int k = 0; k < ${COLOUR_P.length - 1}; k++) {
+    if (v > uStopV[k]) {
+      float f = (v - uStopV[k]) / max(uStopV[k + 1] - uStopV[k], 1e-3);
+      t = mix(uStopT[k], uStopT[k + 1], min(f, 1.0));
+    }
+  }
+  // Past the brightest pixel of the last frame: keep going up at the last slope.
+  int L = ${COLOUR_P.length - 1};
+  if (v > uStopV[L]) t = uStopT[L] + (v - uStopV[L]) / max(uStopV[L] - uStopV[0], 1.0) * (1.0 - uStopT[L]);
+  t = clamp(t, 0.0, 1.0);
   return min(texture(uPalette, vec2((t * 255.0 + 0.5) / 256.0, 0.5)).rgb * uBright, vec3(1.0));
 }
 
@@ -398,6 +424,21 @@ void main() {
   outVal = best;
 }`;
 
+/** 256 RGBA texels for a palette: stops ([r, g, b], 0–255) spread evenly over 0..1. */
+function paletteTexels(stops) {
+  const data = new Uint8Array(256 * 4);
+  const n = stops.length;
+  for (let i = 0; i < 256; i++) {
+    const t = i / 255;
+    const idx = Math.floor(t * (n - 1));
+    const frac = t * (n - 1) - idx;
+    const a = stops[idx], b = stops[idx + 1] || stops[idx];
+    for (let k = 0; k < 3; k++) data[i * 4 + k] = Math.round(a[k] + (b[k] - a[k]) * frac);
+    data[i * 4 + 3] = 255;
+  }
+  return data;
+}
+
 class FractalRenderer {
   constructor(canvas) {
     const gl = canvas.getContext('webgl2', { antialias: false, depth: false, stencil: false, alpha: false });
@@ -435,18 +476,22 @@ class FractalRenderer {
     this.improveStreak = 0;  // consecutive "better reference" requests (safety cap)
     this.improveBlocked = false; // the last improvement didn't give a longer orbit: stop here
     this.onChange = null;    // called when a reference arrives (the app requests a frame)
-    this.orbitWorker = new Worker('orbit-worker.js');
+    this.orbitWorker = new Worker('orbit-worker.js?v=12'); // bump ?v= together with index.html
     this.orbitWorker.onmessage = e => this._onRef(e.data);
     this.orbitWorker.onerror = e => { console.error('orbit worker:', e.message); this.refPending = null; };
     this.pick = null;        // {tex, fbo, w, h} small R32UI copy for the colour range
     this.reduce = this._program(VERT_SRC, REDUCE_SRC);
     this.reduceLevels = new Map(); // "w x h" -> {tex, fbo}
 
-    // Auto-contrast: the palette spans the lowest..highest escape count of the last finished
-    // frame (at shallow zoom that's about 0..maxIter, the original look). Eased, not jumped.
-    this.range = null;       // [lo, hi] used for drawing
-    this.rangeTarget = null;
-    this.rangeTime = 0;
+    // Colour mapping (see COLOUR_P): count quantiles of the last full frame, eased, not jumped.
+    this.stops = null;       // Float32Array of counts used for drawing
+    this.stopsTarget = null;
+    this.stopsTime = 0;
+    this.insideFraction = 0; // of the last full frame (for the "raise Detail" hint)
+    this.lastMoveMeasure = 0;
+    this.movePick = null;    // {tex, fbo, pbo, w, h} for asynchronous readbacks while moving
+    this.asyncRead = null;   // {sync, m, started} readback in flight
+    this.brightness = 0.5;   // -1 .. 2; 0 = exactly the classic look (dark), 0.5 shows more detail
   }
 
   // ── setup helpers ─────────────────────────────────────────────────────────
@@ -522,16 +567,7 @@ class FractalRenderer {
 
   /** stops: array of [r, g, b] (0–255), spread evenly over the palette. */
   setPalette(stops) {
-    const data = new Uint8Array(256 * 4);
-    const n = stops.length;
-    for (let i = 0; i < 256; i++) {
-      const t = i / 255;
-      const idx = Math.floor(t * (n - 1));
-      const frac = t * (n - 1) - idx;
-      const a = stops[idx], b = stops[idx + 1] || stops[idx];
-      for (let k = 0; k < 3; k++) data[i * 4 + k] = Math.round(a[k] + (b[k] - a[k]) * frac);
-      data[i * 4 + 3] = 255;
-    }
+    const data = paletteTexels(stops);
     const gl = this.gl;
     gl.bindTexture(gl.TEXTURE_2D, this.paletteTex);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, 256, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, data);
@@ -546,15 +582,25 @@ class FractalRenderer {
    * res: 0–1 fraction of full resolution. The view is 4/zoom complex units wide across
    * the full canvas width.
    */
-  startJob(view, { res = 1, maxIter = 200, formula = 'mandelbrot', key = '' } = {}) {
+  /**
+   * Precision mode for a view. Decided by the full-resolution step so moving and still frames
+   * match. Perturbation: fast float32 deltas while moving, precise df64 deltas for still frames.
+   */
+  modeFor(zoom, formula, moving) {
+    const deviceStep = 4 / (zoom * this.W);
+    return deviceStep >= DF64_STEP ? MODE_F32
+      : !PERTURB_FORMULAS.has(formula) ? MODE_DF64
+      : moving ? MODE_PERTURB : MODE_PERTURB_DF;
+  }
+
+  /** Relative cost of one iteration in the mode used for this view (for work budgets). */
+  costFor(zoom, formula, moving) { return MODE_COST[this.modeFor(zoom, formula, moving)]; }
+
+  startJob(view, { res = 1, maxIter = 200, formula = 'mandelbrot', key = '', moving = false } = {}) {
     const tw = Math.max(1, Math.round(this.W * res));
     const th = Math.max(1, Math.round(this.H * res));
     const deviceStep = 4 / (view.zoom * this.W);
-    // Mode is decided by the full-resolution step so moving and still frames match.
-    // Perturbation: fast float32 deltas while moving, precise df64 deltas for still frames.
-    const mode = deviceStep >= DF64_STEP ? MODE_F32
-      : !PERTURB_FORMULAS.has(formula) ? MODE_DF64
-      : res < 1 ? MODE_PERTURB : MODE_PERTURB_DF;
+    const mode = this.modeFor(view.zoom, formula, moving);
     this.job = {
       key, tw, th, formula, mode,
       cost: MODE_COST[mode],
@@ -565,7 +611,24 @@ class FractalRenderer {
       rowsDone: 0,
       started: performance.now(),
       res,
+      moving,
     };
+  }
+
+  /**
+   * Compile the deep-zoom shaders of a formula ahead of time, one per idle moment, so the
+   * first zoom past ~1e3 doesn't stall for a second or two while the GPU driver compiles.
+   */
+  warmUp(formula) {
+    const modes = PERTURB_FORMULAS.has(formula) ? [MODE_PERTURB, MODE_PERTURB_DF] : [MODE_DF64];
+    const idle = window.requestIdleCallback || (cb => setTimeout(cb, 200));
+    const next = () => {
+      const m = modes.shift();
+      if (m === undefined) return;
+      this._computeProgram(formula, m);
+      idle(next);
+    };
+    idle(next);
   }
 
   /** True while the current job can't start because its reference orbit is being computed. */
@@ -633,9 +696,15 @@ class FractalRenderer {
       this.front = j;
       this.frontSlot = 1 - this.frontSlot;
       this.job = null;
-      if (j.res === 1) {
-        this._measureRange(this._sample(j));
+      if (!j.moving) {
+        this._measureColour(this._sample(j));
         if (perturb) this._maybeImproveRef(j);
+      } else if (!this.asyncRead && performance.now() - this.lastMoveMeasure > 150) {
+        // Keep the colour mapping current while moving (a long fly-to changes the counts a
+        // lot). Read back asynchronously: a synchronous read would wait for the GPU and
+        // stall the frame by 100–300 ms at deep zoom.
+        this.lastMoveMeasure = performance.now();
+        this._startAsyncSample(j, 128);
       }
       return true;
     }
@@ -779,10 +848,60 @@ class FractalRenderer {
     return { raw: bestKey === 0xFFFFFFFF ? 0 : bestKey, x: bestIdx % j.tw, y: Math.floor(bestIdx / j.tw) };
   }
 
-  /** Nearest-neighbour downsample of the (just finished) front job: {buf (RGBA uint), w, h}. */
-  _sample(j) {
+  /** Start an asynchronous small readback of the just finished front job (PBO + fence). */
+  _startAsyncSample(j, maxW) {
     const gl = this.gl;
-    const sw = Math.min(j.tw, 384), sh = Math.max(1, Math.round(j.th * sw / j.tw));
+    const sw = Math.min(j.tw, maxW), sh = Math.max(1, Math.round(j.th * sw / j.tw));
+    let m = this.movePick;
+    if (!m || m.w !== sw || m.h !== sh) {
+      if (m) { gl.deleteTexture(m.tex); gl.deleteFramebuffer(m.fbo); gl.deleteBuffer(m.pbo); }
+      const tex = gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D, tex);
+      gl.texStorage2D(gl.TEXTURE_2D, 1, gl.R32UI, sw, sh);
+      const fbo = gl.createFramebuffer();
+      gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+      const pbo = gl.createBuffer();
+      gl.bindBuffer(gl.PIXEL_PACK_BUFFER, pbo);
+      gl.bufferData(gl.PIXEL_PACK_BUFFER, sw * sh * 16, gl.STREAM_READ);
+      gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+      m = this.movePick = { tex, fbo, pbo, w: sw, h: sh };
+    }
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, this.slots[this.frontSlot].fbo);
+    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, m.fbo);
+    gl.blitFramebuffer(0, 0, j.tw, j.th, 0, 0, sw, sh, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, m.fbo);
+    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, m.pbo);
+    gl.readPixels(0, 0, sw, sh, gl.RGBA_INTEGER, gl.UNSIGNED_INT, 0);
+    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    this.asyncRead = { sync: gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0), m, started: performance.now() };
+    gl.flush();
+  }
+
+  /** Collect an asynchronous readback if the GPU has finished it (called every frame). */
+  _pollAsyncSample() {
+    const r = this.asyncRead;
+    if (!r) return;
+    const gl = this.gl;
+    const st = gl.clientWaitSync(r.sync, 0, 0);
+    if (st === gl.TIMEOUT_EXPIRED) {
+      if (performance.now() - r.started < 2000) return;  // give up on a lost one eventually
+    } else if (st !== gl.WAIT_FAILED && r.m === this.movePick) {
+      const buf = new Uint32Array(r.m.w * r.m.h * 4);
+      gl.bindBuffer(gl.PIXEL_PACK_BUFFER, r.m.pbo);
+      gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, buf);
+      gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+      this._measureColour({ buf, w: r.m.w, h: r.m.h }, true);
+    }
+    gl.deleteSync(r.sync);
+    this.asyncRead = null;
+  }
+
+  /** Nearest-neighbour downsample of the (just finished) front job: {buf (RGBA uint), w, h}. */
+  _sample(j, maxW = 384) {
+    const gl = this.gl;
+    const sw = Math.min(j.tw, maxW), sh = Math.max(1, Math.round(j.th * sw / j.tw));
     if (!this.pick || this.pick.w !== sw || this.pick.h !== sh) {
       if (this.pick) { gl.deleteTexture(this.pick.tex); gl.deleteFramebuffer(this.pick.fbo); }
       const tex = gl.createTexture();
@@ -805,48 +924,63 @@ class FractalRenderer {
 
   // ── colour range (auto-contrast) ─────────────────────────────────────────
 
-  _measureRange(sample) {
+  _measureColour(sample, moving = false) {
     const { buf } = sample;
-    let lo = Infinity, hi = -Infinity;
-    for (let i = 0; i < buf.length; i += 4) {
-      const raw = buf[i];
-      if (raw === 0) continue;
-      const v = (raw - 1) / 256;
-      if (v < lo) lo = v;
-      if (v > hi) hi = v;
+    const v = [];
+    for (let i = 0; i < buf.length; i += 4) if (buf[i] !== 0) v.push((buf[i] - 1) / 256);
+    this.insideFraction = 1 - v.length / (buf.length / 4);
+    if (v.length < 8) return;               // (almost) nothing escaped: keep the current mapping
+    const sorted = Float32Array.from(v).sort();
+    const target = new Float32Array(COLOUR_P.length);
+    for (let k = 0; k < COLOUR_P.length; k++) {
+      target[k] = sorted[Math.min(sorted.length - 1, Math.floor(COLOUR_P[k] * sorted.length))];
     }
-    if (lo === Infinity) return;            // nothing escaped: keep the current range
-    if (hi - lo < 1) hi = lo + 1;
-    this.rangeTarget = [lo, hi];
-    if (!this.range) this.range = [lo, hi];
+    this.stopsTarget = target;
+    if (!this.stops) this.stops = target.slice();
   }
 
-  _updateRange(job) {
+  /**
+   * Average iterations a pixel really runs in the current area, from the last measured frame
+   * (escaped pixels: mean of the quantile stops; inside pixels: maxIter). Work budgets use
+   * this instead of maxIter, so they mean the same at every depth.
+   */
+  estimatedIters(maxIter) {
+    const st = this.stopsTarget;
+    if (!st) return maxIter;
+    let mean = 0;
+    for (let k = 0; k < st.length; k++) mean += st[k];
+    mean /= st.length;
+    const f = this.insideFraction;
+    return Math.max(1, Math.min(maxIter, (1 - f) * mean + f * maxIter));
+  }
+
+  _updateColour(job) {
     const now = performance.now();
-    const dt = Math.min(now - (this.rangeTime || now), 100);
-    this.rangeTime = now;
-    if (!this.range) {
-      // No frame measured yet: the original mapping, 0..maxIter.
-      return [0, job ? job.maxIter : 200];
+    const dt = Math.min(now - (this.stopsTime || now), 100);
+    this.stopsTime = now;
+    if (!this.stops) {
+      // Nothing measured yet: the classic mapping, t = count / maxIter.
+      const m = job ? job.maxIter : 200;
+      return Float32Array.from(COLOUR_T, t => t * m);
     }
-    if (this.rangeTarget) {
-      const a = 1 - Math.exp(-dt / 180);  // ~0.5 s ease
-      for (let k = 0; k < 2; k++) this.range[k] += (this.rangeTarget[k] - this.range[k]) * a;
-    }
-    return this.range;
+    const a = 1 - Math.exp(-dt / 180);      // ~0.5 s ease
+    for (let k = 0; k < this.stops.length; k++) this.stops[k] += (this.stopsTarget[k] - this.stops[k]) * a;
+    return this.stops;
   }
 
-  /** True while the colour range is still easing towards its new value. */
+  /** True while the colour mapping is still easing towards its new value. */
   get colourEasing() {
-    if (!this.range || !this.rangeTarget) return false;
-    const span = Math.max(this.rangeTarget[1] - this.rangeTarget[0], 1);
-    return Math.abs(this.range[0] - this.rangeTarget[0]) > span * 0.002 ||
-           Math.abs(this.range[1] - this.rangeTarget[1]) > span * 0.002;
+    if (!this.stops || !this.stopsTarget) return false;
+    const L = this.stops.length - 1;
+    const span = Math.max(this.stopsTarget[L] - this.stopsTarget[0], 1);
+    for (let k = 0; k <= L; k++) if (Math.abs(this.stops[k] - this.stopsTarget[k]) > span * 0.001) return true;
+    return false;
   }
 
   /** Draw the current state to the screen for `view`. */
   draw(view) {
     const gl = this.gl;
+    this._pollAsyncSample();
     const { p, u } = this.display;
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     gl.viewport(0, 0, this.W, this.H);
@@ -876,7 +1010,9 @@ class FractalRenderer {
     } else {
       gl.uniform2i(u.uValid1, 0, 0);
     }
-    gl.uniform2fv(u.uRange, this._updateRange(f || j));
+    gl.uniform1fv(u['uStopV[0]'], this._updateColour(f || j));
+    const g = 1 / Math.pow(2, this.brightness);
+    gl.uniform1fv(u['uStopT[0]'], COLOUR_T.map(t => Math.pow(t, g)));
     gl.uniform1f(u.uScreenH, this.H);
     gl.uniform1f(u.uBright, ESCAPED_BRIGHTNESS);
     gl.drawArrays(gl.TRIANGLES, 0, 3);

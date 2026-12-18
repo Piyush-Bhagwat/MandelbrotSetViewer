@@ -28,12 +28,25 @@ const keys = new Set();         // KeyboardEvent.code of keys held down
 
 let orbitPoints = [];
 let showOrbit = false;
+let orbitEscaped = false;
 
-let animate = false, animProgress = 0, animFrom = null, target = null;
+let julia = null;               // JuliaPreview (julia.js); its GPU context exists only while on
+let mouseInside = false;        // a mouse is hovering the fractal (else the Julia c is the centre)
+let lastJuliaText = '';
+
+let panAnim = null;             // click-to-centre: {cx, cy} target centre (BigInt), eased
+let lastClick = null;           // {cx, cy, t}: the last click/tap target, for double-click/tap
+
+let flight = null;              // fly-to in progress (see makeFlight)
+let zoomAnim = null;            // smooth zoom in progress: {x, y, left (log of the zoom still to do)}
+let scrollMode = localStorage.getItem('scrollMode') || 'auto'; // wheel: 'auto' | 'zoom' | 'pan'
+const wheelGesture = { last: 0, trackpad: false };
+let lastTap = null;             // last touch tap, for double-tap zoom
+let lastHash = '';
 
 // Render scheduling
 let renderer = null;
-let moveRes = 0.5;              // resolution used while moving (adapted to frame time)
+let moveBudget = 1e8;           // pixel-iterations (× mode cost) per frame while moving (adapted)
 let workBudget = 3e7;           // pixel-iterations per frame for full-resolution jobs (adapted)
 let lastViewChange = -Infinity;
 let lastViewSig = '';
@@ -52,6 +65,9 @@ const divZoom = document.getElementById('div-zoom');
 const divIter = document.getElementById('div-iter');
 const divRender = document.getElementById('div-render');
 const divPos = document.getElementById('div-pos');
+const progressBar = document.getElementById('progress');
+const detailInput = document.getElementById('detail');
+const detailLabel = document.getElementById('detail-val');
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 const cssW = () => canvas.clientWidth;
@@ -96,8 +112,85 @@ function iterFactorFor(loc) {
 }
 
 function lerp(a, b, t) { return a + (b - a) * t; }
-function smoothAtEnd(t) { return 1 - Math.pow(1 - t, 5); }
-function smoothAtStart(t) { return t * t * t * t; }
+function easeInOut(t) { return 0.5 - 0.5 * Math.cos(Math.PI * t); }
+
+// Zoom smoothly by `factor` around screen point (x, y) (eased over ~0.3 s). Repeated calls add up.
+function smoothZoom(x, y, factor) {
+  stopFlight();
+  zoomAnim = { x, y, left: (zoomAnim ? zoomAnim.left : 0) + Math.log(factor) };
+  requestFrame();
+}
+
+function stopFlight() { flight = null; }
+
+// ─── Fly-to: smooth and efficient zooming and panning ───────────────────────
+// van Wijk & Nuij (2003): the optimal path in (centre, log width) space. It zooms out just
+// enough to see both ends, then in, at constant perceived speed. u = distance travelled,
+// w = view width, s = path length; rho = 1.4 balances panning against zooming.
+// Near the target (deep zoom) the path is evaluated backwards from the target, so the centre
+// keeps full precision even 30 orders of magnitude down.
+const RHO = 1.4;
+
+function makeFlight(from, to) {
+  const dx = fxNum(to.cx - from.cx), dy = fxNum(to.cy - from.cy);
+  const u1 = Math.hypot(dx, dy);
+  const w0 = 4 / from.zoom, w1 = 4 / to.zoom;
+  const f = { from, to, w0, w1, u1, time: 0 };
+  if (u1 < 1e-9 * Math.min(w0, w1)) {
+    f.pure = true;                                        // only zoom
+    f.S = Math.abs(Math.log(w1 / w0)) / RHO;
+  } else {
+    const r2 = RHO * RHO, r4 = r2 * r2;
+    const b0 = (w1 * w1 - w0 * w0 + r4 * u1 * u1) / (2 * w0 * r2 * u1);
+    const b1 = (w1 * w1 - w0 * w0 - r4 * u1 * u1) / (2 * w1 * r2 * u1);
+    f.r0 = -Math.asinh(b0);                               // = ln(-b + sqrt(b^2 + 1)), stable
+    f.r1 = -Math.asinh(b1);
+    f.S = (f.r1 - f.r0) / RHO;
+  }
+  // Duration grows with the path length (constant perceived speed), within limits.
+  f.duration = Math.min(9000, Math.max(700, 500 + f.S * 230));
+  return f;
+}
+
+// Position on the path at path length s: {zoom, fracFrom (0..1 from the start), fracTo}.
+function flightAt(f, s) {
+  if (f.pure) {
+    const e = f.S > 0 ? s / f.S : 1;
+    return { w: f.w0 * Math.pow(f.w1 / f.w0, e), along: e };
+  }
+  const { w0, w1, u1, r0, r1 } = f;
+  const r2 = RHO * RHO;
+  if (s < f.S / 2) {
+    const a = RHO * s + r0;
+    return { w: w0 * Math.cosh(r0) / Math.cosh(a), along: w0 / r2 * (Math.cosh(r0) * Math.tanh(a) - Math.sinh(r0)) / u1 };
+  }
+  const sb = f.S - s;                                     // backwards from the target
+  const a = RHO * sb - r1;
+  return { w: w1 * Math.cosh(r1) / Math.cosh(a), back: w1 / r2 * (Math.cosh(r1) * Math.tanh(a) + Math.sinh(r1)) / u1 };
+}
+
+function stepFlight(dt) {
+  const f = flight;
+  f.time += dt;
+  const p = Math.min(1, f.time / f.duration);
+  const e = easeInOut(p);
+  const at = flightAt(f, e * f.S);
+  view.zoom = clampZoom(4 / at.w);
+  if (at.back !== undefined) {
+    view.cx = fxLerp(f.to.cx, f.from.cx, at.back);
+    view.cy = fxLerp(f.to.cy, f.from.cy, at.back);
+  } else {
+    view.cx = fxLerp(f.from.cx, f.to.cx, at.along);
+    view.cy = fxLerp(f.from.cy, f.to.cy, at.along);
+  }
+  ITER_FACTOR = lerp(f.from.iterFactor, f.to.iterFactor, e);
+  if (p >= 1) {
+    view.cx = f.to.cx; view.cy = f.to.cy;
+    view.zoom = clampZoom(f.to.zoom);
+    ITER_FACTOR = f.to.iterFactor;
+    flight = null;
+  }
+}
 
 // ─── Setup ───────────────────────────────────────────────────────────────────
 function showFatal(msg) {
@@ -116,6 +209,14 @@ function init() {
   }
   renderer.setPalette(PALETTES[currentColor]);
   renderer.onChange = requestFrame;
+  const b = localStorage.getItem('brightness');
+  if (b !== null) renderer.brightness = +b;
+  document.getElementById('brightness').value = renderer.brightness;
+  document.getElementById('scrollMode').value = scrollMode;
+  readHash(false);
+  setTimeout(() => renderer.warmUp(currentFormula), 500);
+  julia = new JuliaPreview(document.getElementById('julia'));
+  if (localStorage.getItem('julia') === '1') toggleJulia(true);
   resize();
   window.addEventListener('resize', resize);
   canvas.addEventListener('webglcontextlost', e => {
@@ -147,9 +248,16 @@ function frame(now) {
   const k = dt / 16.667;
 
   // GPU work is asynchronous: a job's real time is known once the next frame starts.
-  if (timingJob) { lastRenderMs = now - timingJob.started; timingJob = null; }
+  if (timingJob) {
+    lastRenderMs = now - timingJob.started;
+    // A deep frame that is (almost) all "inside" usually just needs more iterations.
+    if (renderer.insideFraction > 0.98 && timingJob.zoom > 1e4 && !hintShownFor(timingJob.zoom)) {
+      toast('All black? Raise "Detail" in the panel for more iterations', 4000);
+    }
+    timingJob = null;
+  }
 
-  let active = updateMotion(k);
+  let active = updateMotion(k, dt);
 
   // Detect any change of what should be on screen.
   const maxIter = Math.round(getIterations());
@@ -159,45 +267,59 @@ function frame(now) {
 
   // Adapt the amount of GPU work to the frame time it caused.
   if (didWorkLastFrame && !renderer.waitingForReference) {
-    if (dt > 28) { if (moving) moveRes = Math.max(0.15, moveRes * 0.85); else workBudget = Math.max(1e5, workBudget * 0.7); }
-    else if (dt < 20) { if (moving) moveRes = Math.min(1, moveRes * 1.05); else workBudget = Math.min(1e11, workBudget * 1.25); }
+    // GPU time shows up a frame or two late, so raise slowly and cut in proportion to the overshoot.
+    if (dt > 28) {
+      const cut = Math.max(0.4, 20 / dt);
+      if (moving) moveBudget = Math.max(2e6, moveBudget * cut); else workBudget = Math.max(1e5, workBudget * cut);
+    } else if (dt < 20) {
+      if (moving) moveBudget = Math.min(1e11, moveBudget * 1.02); else workBudget = Math.min(1e11, workBudget * 1.15);
+    }
   }
 
   // Start a job if the wanted frame is neither on screen nor being rendered.
-  const res = moving ? moveRes : 1;
-  const key = `${sig}@${res}`;
+  // While moving, the resolution follows from the budget and this view's cost per pixel,
+  // so it drops at once when the zoom gets deeper (more iterations, costlier mode).
+  let res = 1;
+  if (moving) {
+    const perPixel = renderer.estimatedIters(maxIter) * renderer.costFor(view.zoom, currentFormula, true);
+    res = Math.min(1, Math.max(0.12, Math.sqrt(moveBudget / (renderer.W * renderer.H * perPixel))));
+    res = Math.round(res * 50) / 50;
+  }
+  const key = `${sig}@${res}${moving ? 'm' : ''}`;
   if (key !== renderer.frontKey && key !== renderer.jobKey) {
-    renderer.startJob(view, { res, maxIter, formula: currentFormula, key });
+    renderer.startJob(view, { res, maxIter, formula: currentFormula, key, moving });
   }
 
   didWorkLastFrame = renderer.busy;
   if (renderer.busy) {
     // While moving, finish the (small) job now so every frame shows the current view.
-    // Otherwise render as many rows as the budget allows (cost estimate: every pixel runs maxIter).
+    // Otherwise render as many rows as the budget allows (cost estimate from the last frame's counts).
     const j = renderer.job;
-    const rows = workBudget / (j.tw * j.maxIter * j.cost);
+    const rows = workBudget / (j.tw * renderer.estimatedIters(j.maxIter) * j.cost);
     const done = renderer.work(moving ? Infinity : rows);
-    if (done && renderer.front.res === 1) { timingJob = renderer.front; requestFrame(); }
+    if (done && !renderer.front.moving) { timingJob = renderer.front; requestFrame(); }
   }
 
   renderer.draw(view);
   if (snapRequested) { snapRequested = false; saveSnapshot(); }
   drawOverlay();
   updateStats(maxIter);
+  updateProgress(now);
+  updateJulia();
+  if (!active && !moving) writeHash();
 
   if (active || moving || renderer.busy || renderer.colourEasing) requestFrame();
   else lastFrameTime = 0;
 }
 
-// Keyboard joystick, strafing, inertia and the fly-to animation.
+// Keyboard (joystick zoom, centre zoom, panning), inertia, smooth zoom and the fly-to.
 // Returns true while something is still moving.
-function updateMotion(k) {
-  const zIn = keys.has('KeyW') || keys.has('ArrowUp');
-  const zOut = keys.has('KeyS') || keys.has('ArrowDown');
+function updateMotion(k, dt) {
   const shift = keys.has('ShiftLeft') || keys.has('ShiftRight');
+  const zIn = keys.has('KeyW'), zOut = keys.has('KeyS');
   const s = scale();
 
-  // ── W/S: zoom + steer with the mouse like a joystick ──
+  // ── W/S: zoom while the mouse steers like a joystick ──
   if ((zIn || zOut) && !joystickOrigin) joystickOrigin = { x: mouse.x, y: mouse.y };
   if (!zIn && !zOut) joystickOrigin = null;
 
@@ -208,7 +330,6 @@ function updateMotion(k) {
   } else if (vzoom !== 0) {
     // decay zoom inertia towards 1 (= no zoom)
     vzoom = 1 + (vzoom - 1) * Math.pow(0.95, k);
-    inertialMove = true;
     if (Math.abs(vzoom - 1) < 0.0001) vzoom = 0;
     else view.zoom = clampZoom(view.zoom * Math.pow(vzoom, k));
   }
@@ -217,45 +338,64 @@ function updateMotion(k) {
     const dx = (mouse.x - joystickOrigin.x) / (cssW() * 0.5);
     const dy = (mouse.y - joystickOrigin.y) / (cssH() * 0.5);
     panBy(dx * 15 * s * k, dy * 15 * s * k);
-    vx = -dx * 15;
-    vy = -dy * 15;
   }
 
-  // ── A/D + Left/Right: strafe ──
-  const panStep = 0.7 * s * k;
-  if (keys.has('KeyA') || keys.has('ArrowLeft')) { vx = CAMERA_SPEED; inertialMove = true; panBy(-panStep, 0); }
-  if (keys.has('KeyD') || keys.has('ArrowRight')) { vx = -CAMERA_SPEED; inertialMove = true; panBy(panStep, 0); }
+  // ── + / -: zoom at the centre (keyboard only) ──
+  const cIn = keys.has('Equal') || keys.has('NumpadAdd');
+  const cOut = keys.has('Minus') || keys.has('NumpadSubtract');
+  if (cIn !== cOut) zoomAt(cssW() / 2, cssH() / 2, Math.exp((cIn ? 1 : -1) * (shift ? 0.05 : 0.022) * k));
 
-  // ── Inertia (fling after a drag, drift after keys) ──
+  // ── Arrows and A/D: pan, with a short glide after release ──
+  const left = keys.has('ArrowLeft') || keys.has('KeyA');
+  const right = keys.has('ArrowRight') || keys.has('KeyD');
+  const up = keys.has('ArrowUp'), down = keys.has('ArrowDown');
+  const panning = left || right || up || down;
+  if (panning) {
+    const sp = CAMERA_SPEED * (shift ? 2.5 : 1);
+    vx = left === right ? vx * 0.8 : left ? sp : -sp;
+    vy = up === down ? vy * 0.8 : up ? sp : -sp;
+    inertialMove = true;
+  }
+
+  // ── Inertia (fling after a drag, glide after keys) ──
   if (inertialMove && pointers.size === 0) {
     panBy(-vx * s * k, -vy * s * k);
-    const decay = Math.pow(0.9, k);
-    vx *= decay;
-    vy *= decay;
-    if (Math.abs(vx) < 0.5 && Math.abs(vy) < 0.5) { inertialMove = false; vx = 0; vy = 0; }
-  }
-
-  // ── Gallery fly-to ──
-  if (animate) {
-    animProgress = Math.min(1, animProgress + 0.003 * k);
-    const e = target.zoom > animFrom.zoom ? smoothAtEnd(animProgress) : smoothAtStart(animProgress);
-    const fromW = 4 / animFrom.zoom;
-    const toW = 4 / target.zoom;
-    view.zoom = 4 / lerp(fromW, toW, e);
-    view.cx = fxLerp(animFrom.cx, target.cx, e);
-    view.cy = fxLerp(animFrom.cy, target.cy, e);
-    ITER_FACTOR = lerp(animFrom.iterFactor, target.iterFactor, e);
-    if (animProgress >= 1) {
-      view.cx = target.cx;
-      view.cy = target.cy;
-      view.zoom = target.zoom;
-      ITER_FACTOR = target.iterFactor;
-      animate = false;
+    if (!panning) {
+      const decay = Math.pow(0.9, k);
+      vx *= decay;
+      vy *= decay;
+      if (Math.abs(vx) < 0.3 && Math.abs(vy) < 0.3) { inertialMove = false; vx = 0; vy = 0; }
     }
   }
 
-  return zIn || zOut || vzoom !== 0 || inertialMove || animate || !!joystickOrigin ||
-    keys.has('KeyA') || keys.has('KeyD') || keys.has('ArrowLeft') || keys.has('ArrowRight');
+  // ── Smooth zoom (wheel, double-click/tap, buttons) ──
+  if (zoomAnim) {
+    const step = zoomAnim.left * (1 - Math.exp(-dt / 80));
+    zoomAnim.left -= step;
+    zoomAt(zoomAnim.x, zoomAnim.y, Math.exp(step));
+    if (Math.abs(zoomAnim.left) < 0.002) {
+      zoomAt(zoomAnim.x, zoomAnim.y, Math.exp(zoomAnim.left));
+      zoomAnim = null;
+    }
+  }
+
+  // ── Click-to-centre: glide the centre to the clicked point ──
+  if (panAnim) {
+    const a = 1 - Math.exp(-dt / 110);
+    const dx = fxNum(panAnim.cx - view.cx), dy = fxNum(panAnim.cy - view.cy);
+    if (Math.hypot(dx, dy) < 0.25 * s) {
+      view.cx = panAnim.cx; view.cy = panAnim.cy;
+      panAnim = null;
+    } else {
+      panBy(dx * a, dy * a);
+    }
+  }
+
+  // ── Fly-to ──
+  if (flight) stepFlight(dt);
+
+  return zIn || zOut || vzoom !== 0 || inertialMove || !!flight || !!zoomAnim || !!panAnim || !!joystickOrigin ||
+    panning || cIn || cOut;
 }
 
 // ─── Overlay & stats ─────────────────────────────────────────────────────────
@@ -264,22 +404,17 @@ function drawOverlay() {
   octx.clearRect(0, 0, overlay.width, overlay.height);
   octx.setTransform(DPR, 0, 0, DPR, 0, 0);
 
-  if (showOrbit && orbitPoints.length) {
-    const inv = 1 / scale();
-    const vcx = fxNum(view.cx), vcy = fxNum(view.cy);
-    const toScreen = p => [cssW() / 2 + (p[0] - vcx) * inv, cssH() / 2 + (p[1] - vcy) * inv];
-    octx.strokeStyle = 'rgb(35, 30, 180)';
-    octx.lineWidth = 1;
+  if (showOrbit && orbitPoints.length) drawOrbit();
+
+  // Julia preview on a touch screen (no hover): it shows the point at the centre, mark it.
+  if (julia && julia.enabled && !mouseInside) {
+    const x = cssW() / 2, y = cssH() / 2;
+    octx.strokeStyle = 'rgba(255,255,255,0.85)';
+    octx.lineWidth = 1.5;
     octx.beginPath();
-    orbitPoints.forEach((p, i) => { const [x, y] = toScreen(p); i ? octx.lineTo(x, y) : octx.moveTo(x, y); });
+    octx.moveTo(x - 9, y); octx.lineTo(x - 3, y); octx.moveTo(x + 3, y); octx.lineTo(x + 9, y);
+    octx.moveTo(x, y - 9); octx.lineTo(x, y - 3); octx.moveTo(x, y + 3); octx.lineTo(x, y + 9);
     octx.stroke();
-    octx.fillStyle = 'rgb(255, 0, 0)';
-    for (const p of orbitPoints) {
-      const [x, y] = toScreen(p);
-      octx.beginPath();
-      octx.arc(x, y, 1.5, 0, Math.PI * 2);
-      octx.fill();
-    }
   }
 
   if (joystickOrigin) {
@@ -298,18 +433,115 @@ function drawOverlay() {
   }
 }
 
+// Orbit of the Shift+clicked point: a line fading from bright (start) to dim (late steps),
+// small dots, a ring at the start point c and a marker at the last point.
+function drawOrbit() {
+  const inv = 1 / scale();
+  const vcx = fxNum(view.cx), vcy = fxNum(view.cy);
+  const pts = orbitPoints.map(p => [cssW() / 2 + (p[0] - vcx) * inv, cssH() / 2 + (p[1] - vcy) * inv]);
+  const n = pts.length;
+  octx.save();
+  octx.lineCap = 'round';
+  octx.lineJoin = 'round';
+  octx.shadowColor = 'rgba(0,0,0,0.7)';
+  octx.shadowBlur = 4;
+  for (let i = 1; i < n; i++) {
+    const f = 1 - (i - 1) / Math.max(1, n - 1);           // 1 at the start, 0 at the end
+    octx.strokeStyle = `hsla(${190 + 140 * (1 - f)}, 90%, 70%, ${0.35 + 0.6 * f})`;
+    octx.lineWidth = 1 + 1.2 * f;
+    octx.beginPath();
+    octx.moveTo(pts[i - 1][0], pts[i - 1][1]);
+    octx.lineTo(pts[i][0], pts[i][1]);
+    octx.stroke();
+  }
+  octx.shadowBlur = 0;
+  octx.fillStyle = 'rgba(255,255,255,0.85)';
+  for (let i = 1; i < n - 1; i++) {
+    octx.beginPath();
+    octx.arc(pts[i][0], pts[i][1], 1.6, 0, Math.PI * 2);
+    octx.fill();
+  }
+  // start point c: ring
+  octx.strokeStyle = '#fff';
+  octx.lineWidth = 2;
+  octx.beginPath();
+  octx.arc(pts[0][0], pts[0][1], 5, 0, Math.PI * 2);
+  octx.stroke();
+  // last point: filled, red if it escaped
+  if (n > 1) {
+    octx.fillStyle = orbitEscaped ? '#ff5d73' : '#8f86ff';
+    octx.beginPath();
+    octx.arc(pts[n - 1][0], pts[n - 1][1], 4, 0, Math.PI * 2);
+    octx.fill();
+  }
+  octx.restore();
+}
+
 function updateStats(maxIter) {
   divZoom.textContent = view.zoom.toExponential(3);
+  if (document.activeElement !== detailInput) detailInput.value = Math.log2(ITER_FACTOR).toFixed(2);
+  detailLabel.textContent = '×' + ITER_FACTOR.toFixed(ITER_FACTOR < 10 ? 1 : 0);
   divIter.textContent = maxIter;
   if (lastRenderMs !== null) divRender.textContent = lastRenderMs.toFixed(1) + ' ms';
   const digits = Math.min(fxDigitsFor(view.zoom) - 4, 40);
   divPos.textContent = `${fxToString(view.cx, digits)}, ${fxToString(view.cy, digits)}`;
 }
 
+// Thin bar at the top while a full-resolution frame takes a while (deep zooms).
+function updateProgress(now) {
+  const j = renderer.job;
+  const show = j && !j.moving && now - j.started > 300;
+  progressBar.classList.toggle('show', !!show);
+  if (show) progressBar.style.transform = `scaleX(${Math.max(0.03, j.rowsDone / j.th)})`;
+}
+
+// ─── Shareable link (URL hash) ───────────────────────────────────────────────
+function hashFor() {
+  const loc = getLocation();
+  let h = `f=${currentFormula}&z=${loc.zoom.toPrecision(6)}&x=${loc.centerX}&y=${loc.centerY}`;
+  if (Math.abs(ITER_FACTOR - 1) > 0.01) h += `&d=${ITER_FACTOR.toFixed(2)}`;
+  return '#' + h;
+}
+
+function writeHash() {
+  const h = hashFor();
+  if (h === lastHash) return;
+  lastHash = h;
+  history.replaceState(null, '', h);
+}
+
+// Read a location from the URL hash. fly: animate there (link pasted while open) or jump (page load).
+function readHash(fly) {
+  if (location.hash === lastHash) return;
+  const q = new URLSearchParams(location.hash.slice(1));
+  if (!q.has('x') || !q.has('y') || !q.has('z')) return;
+  const f = q.get('f');
+  if (f && FORMULA_IDS[f] !== undefined && f !== currentFormula) {
+    document.getElementById('formulaSelect').value = f;
+    setFormula(f);
+  }
+  const loc = { centerX: q.get('x'), centerY: q.get('y'), zoom: +q.get('z') || 1 };
+  const d = +q.get('d') || 1;
+  try {
+    if (fly) {
+      setActualLocation(loc);
+      flight.to.iterFactor = d;
+    } else {
+      view.cx = fxParse(loc.centerX); view.cy = fxParse(loc.centerY);
+      view.zoom = clampZoom(loc.zoom); ITER_FACTOR = d;
+    }
+  } catch (e) { console.warn('Bad location in the link:', e.message); }
+  requestFrame();
+}
+window.addEventListener('hashchange', () => readHash(true));
+
 // ─── Pointer input (mouse, touch, pen) ───────────────────────────────────────
 // One pointer pans, two pointers pinch-zoom and pan together. The gesture is anchored
 // at its start, so the point under the fingers stays under the fingers.
 const pointers = new Map();     // pointerId -> {x, y}
+let clickCandidate = null;      // {id, x, y, t} of a press that may become a click
+let lastTouchZoom = 0;
+let lastClickScreen = null;     // {x, y, t} of the last click, to recognise a double-click          // time of the last double-tap zoom (browsers may add a dblclick)
 let gesture = null;             // anchor of the current gesture
 let dragSamples = [];           // recent {t, x, y} of a one-pointer drag, for the fling
 
@@ -358,9 +590,25 @@ canvas.addEventListener('pointerdown', e => {
   if (e.pointerType === 'mouse' && e.button === 0 && e.shiftKey) { showOrbitAt(p.x, p.y); return; }
   if (e.button === 1) e.preventDefault(); // no auto-scroll on middle click
 
+  // Double tap (touch/pen): centre the tapped point and zoom in ×2.
+  if (e.pointerType !== 'mouse' && pointers.size === 0) {
+    const t = performance.now();
+    if (lastTap && t - lastTap.t < 320 && Math.hypot(p.x - lastTap.x, p.y - lastTap.y) < 40) {
+      lastTap = null;
+      lastTouchZoom = t;
+      zoomOnClicked();
+      return;
+    }
+    lastTap = { t, x: p.x, y: p.y };
+  }
+
   try { canvas.setPointerCapture(e.pointerId); } catch (_) { /* not an active pointer */ }
   pointers.set(e.pointerId, p);
-  animate = false;
+  stopFlight();
+  zoomAnim = null;
+  panAnim = null;
+  // A press that is released quickly without moving is a click (centres the point).
+  clickCandidate = pointers.size === 1 ? { id: e.pointerId, x: p.x, y: p.y, t: performance.now() } : null;
   inertialMove = false;
   vx = 0; vy = 0;
   anchorGesture();
@@ -369,12 +617,30 @@ canvas.addEventListener('pointerdown', e => {
 
 canvas.addEventListener('pointermove', e => {
   if (!pointers.has(e.pointerId)) return;
-  pointers.set(e.pointerId, localPos(e));
+  const p = localPos(e);
+  if (lastTap && Math.hypot(p.x - lastTap.x, p.y - lastTap.y) > 40) lastTap = null;
+  if (clickCandidate && Math.hypot(p.x - clickCandidate.x, p.y - clickCandidate.y) > 6) clickCandidate = null;
+  pointers.set(e.pointerId, p);
   applyGesture();
 });
 
 function endPointer(e) {
   if (!pointers.has(e.pointerId)) return;
+  const cc = clickCandidate;
+  clickCandidate = null;
+  if (e.type === 'pointerup' && cc && cc.id === e.pointerId && pointers.size === 1 &&
+      performance.now() - cc.t < 350) {
+    pointers.delete(e.pointerId);
+    anchorGesture();
+    // The second click of a double-click keeps the first click's point (the view has
+    // already moved under the cursor); the dblclick event then zooms.
+    const t = performance.now();
+    const second = lastClickScreen && t - lastClickScreen.t < 450 &&
+      Math.hypot(cc.x - lastClickScreen.x, cc.y - lastClickScreen.y) < 8;
+    lastClickScreen = second ? null : { x: cc.x, y: cc.y, t };
+    if (!second) centreOn(cc.x, cc.y);
+    return;
+  }
   const wasSingle = pointers.size === 1 && gesture && gesture.count === 1;
   pointers.delete(e.pointerId);
   if (pointers.size === 0 && wasSingle) {
@@ -383,7 +649,7 @@ function endPointer(e) {
     const last = dragSamples[dragSamples.length - 1];
     const first = dragSamples[0];
     if (last && first && t - last.t < 80 && last.t > first.t) {
-      const per = 16.667 / (last.t - first.t);
+      const per = 16.667 / Math.max(last.t - first.t, 16); // floor: events can arrive bunched
       vx = (last.x - first.x) * per;
       vy = (last.y - first.y) * per;
       if (Math.abs(vx) > 0.5 || Math.abs(vy) > 0.5) inertialMove = true;
@@ -400,21 +666,52 @@ window.addEventListener('pointermove', e => {
   const p = localPos(e);
   mouse.x = p.x; mouse.y = p.y;
   if (joystickOrigin) requestFrame();
+  if (julia && julia.enabled) updateJulia();
+});
+canvas.addEventListener('pointerenter', e => {
+  if (e.pointerType !== 'mouse') return;
+  mouseInside = true;
+  if (julia && julia.enabled) requestFrame();
+});
+canvas.addEventListener('pointerleave', e => {
+  if (e.pointerType !== 'mouse') return;
+  mouseInside = false;
+  if (julia && julia.enabled) requestFrame();
 });
 
+// Mouse wheel zooms (smoothly). Trackpad: two-finger scroll pans, pinch (ctrlKey) zooms.
+// A trackpad is recognised by small or fractional or sideways deltas; the panel's
+// "Scroll" setting can force zoom or pan.
 canvas.addEventListener('wheel', e => {
   e.preventDefault();
   const p = localPos(e);
   const unit = e.deltaMode === 1 ? 33 : e.deltaMode === 2 ? cssH() : 1;
-  // Proportional to the scroll amount; trackpad pinch (ctrlKey) is more sensitive.
-  const factor = Math.exp(-e.deltaY * unit * (e.ctrlKey ? 0.01 : 0.0018));
-  animate = false;
-  zoomAt(p.x, p.y, factor);
+  const now = performance.now();
+  if (now - wheelGesture.last > 250) wheelGesture.trackpad = false;   // a new gesture: decide again
+  wheelGesture.last = now;
+  if (e.deltaMode === 0 && (e.deltaX !== 0 || !Number.isInteger(e.deltaY) || Math.abs(e.deltaY) < 30)) {
+    wheelGesture.trackpad = true;
+  }
+  stopFlight();
+  if (e.ctrlKey) {                                    // trackpad pinch: already smooth, apply directly
+    zoomAnim = null;
+    zoomAt(p.x, p.y, Math.exp(-e.deltaY * unit * 0.01));
+    return;
+  }
+  const pan = scrollMode === 'pan' || (scrollMode === 'auto' && wheelGesture.trackpad);
+  if (pan) {
+    const s = scale();
+    inertialMove = false;
+    panBy(e.deltaX * unit * s, e.deltaY * unit * s);
+    requestFrame();
+    return;
+  }
+  smoothZoom(p.x, p.y, Math.exp(-e.deltaY * unit * 0.0018));
 }, { passive: false });
 
-canvas.addEventListener('dblclick', e => {
-  const p = localPos(e);
-  zoomAt(p.x, p.y, 2);
+canvas.addEventListener('dblclick', () => {
+  if (performance.now() - lastTouchZoom < 600) return; // touch double tap already handled
+  zoomOnClicked();
 });
 
 canvas.addEventListener('contextmenu', e => { if (pointers.size) e.preventDefault(); });
@@ -427,13 +724,21 @@ function typingInForm(e) {
 
 window.addEventListener('keydown', e => {
   if (typingInForm(e)) return;
-  if (e.code.startsWith('Arrow')) e.preventDefault();
+  if (e.code.startsWith('Arrow') || e.code === 'Space') e.preventDefault();
+  if (e.ctrlKey || e.metaKey || e.altKey) return;   // leave browser shortcuts alone
   keys.add(e.code);
   if (!e.repeat) {
     const key = e.key.toLowerCase();
     if (key === 'p') takeSnap();
     if (key === 'r') resetLocation();
-    if (key === 'escape') animate = false;
+    if (key === 'h') toggleNav();
+    if (key === 'f') toggleFullscreen();
+    if (key === 'j') toggleJulia();
+    if (key === 'c') clearOrbit();
+    if (key === 'escape') { stopFlight(); zoomAnim = null; panAnim = null; if (showOrbit) clearOrbit(); }
+    if (['KeyW', 'KeyS', 'Equal', 'Minus', 'NumpadAdd', 'NumpadSubtract'].includes(e.code)) {
+      stopFlight(); zoomAnim = null;
+    }
   }
   requestFrame();
 });
@@ -447,21 +752,77 @@ function showOrbitAt(x, y) {
   const [ox, oy] = screenOffset(x, y);
   const cx = fxNum(view.cx) + ox, cy = fxNum(view.cy) + oy;
   orbitPoints = [];
+  orbitEscaped = false;
   let a = cx, b = cy;
   orbitPoints.push([a, b]);
   for (let i = 0; i < 500; i++) {
     [a, b] = iterate(currentFormula, a, b, cx, cy);
     orbitPoints.push([a, b]);
-    if (a * a + b * b > LIMIT * LIMIT) break;
+    if (a * a + b * b > LIMIT * LIMIT) { orbitEscaped = true; break; }
   }
   showOrbit = true;
+  const steps = orbitPoints.length - 1;
+  document.getElementById('orbitInfo').textContent = orbitEscaped
+    ? `Orbit escapes after ${steps} step${steps === 1 ? '' : 's'}`
+    : `Orbit stays bounded (${steps} steps shown)`;
+  document.getElementById('orbitChip').classList.add('show');
   requestFrame();
+}
+
+function clearOrbit() {
+  showOrbit = false;
+  orbitPoints = [];
+  document.getElementById('orbitChip').classList.remove('show');
+  requestFrame();
+}
+
+// ─── Julia preview ───────────────────────────────────────────────────────────
+function toggleJulia(on) {
+  if (typeof on !== 'boolean') on = !(julia && julia.enabled);
+  if (on && !julia.enable()) { toast('The Julia preview needs WebGL2'); on = false; }
+  if (!on) julia.disable();
+  localStorage.setItem('julia', on ? '1' : '0');
+  document.getElementById('juliaToggle').checked = on;
+  lastJuliaText = '';
+  updateJulia();
+  requestFrame();
+}
+
+// c = the point under the mouse, or the screen centre when there is no hovering mouse.
+function updateJulia() {
+  if (!julia || !julia.enabled) return;
+  const [ox, oy] = mouseInside ? screenOffset(mouse.x, mouse.y) : [0, 0];
+  const c = [fxNum(view.cx) + ox, fxNum(view.cy) + oy];
+  julia.update(c, currentFormula, PALETTES[currentColor] || PALETTES.original, renderer.brightness);
+  // Shown with the usual sign convention: c = x + yi.
+  const t = `c = ${c[0].toFixed(6)} ${c[1] < 0 ? '−' : '+'} ${Math.abs(c[1]).toFixed(6)}i`;
+  if (t !== lastJuliaText) { lastJuliaText = t; document.getElementById('julia-c').textContent = t; }
+}
+
+// ─── Click / tap to centre ───────────────────────────────────────────────────
+function centreOn(x, y) {
+  const [ox, oy] = screenOffset(x, y);
+  stopFlight();
+  inertialMove = false; vx = 0; vy = 0;
+  panAnim = { cx: view.cx + fx(ox), cy: view.cy + fx(oy) };
+  lastClick = { ...panAnim, t: performance.now() };
+  requestFrame();
+}
+
+// Double click/tap: the first click already started centring that point; zoom ×2 around the
+// screen centre, where the point is heading, so it ends up centred and twice as big.
+function zoomOnClicked() {
+  if (lastClick && performance.now() - lastClick.t < 700) {
+    panAnim = { cx: lastClick.cx, cy: lastClick.cy };
+  }
+  smoothZoom(cssW() / 2, cssH() / 2, 2);
 }
 
 // ─── Panel actions (called from index.html / controls.js) ────────────────────
 function setFormula(name) {
   currentFormula = name;
   view.zoom = clampZoom(view.zoom); // abs-based formulas can't go as deep
+  if (renderer) renderer.warmUp(name);
   rebuildGallery();
   requestFrame();
 }
@@ -477,24 +838,126 @@ function resetLocation() {
   setActualLocation({ centerX: view.cx, centerY: view.cy, zoom: 0.8 });
 }
 
-// loc: {centerX, centerY, zoom, iteration?}; coordinates may be numbers, decimal strings or BigInt.
+// Fly to loc: {centerX, centerY, zoom, iteration?}; coordinates may be numbers, decimal strings or BigInt.
 function setActualLocation(loc) {
-  animFrom = { cx: view.cx, cy: view.cy, zoom: view.zoom, iterFactor: ITER_FACTOR };
-  animProgress = 0;
-  target = {
-    cx: fxParse(loc.centerX), cy: fxParse(loc.centerY),
-    zoom: Math.min(loc.zoom, maxZoomFor(currentFormula)),
-    iterFactor: iterFactorFor(loc),
-  };
-  animate = true;
+  zoomAnim = null;
+  flight = makeFlight(
+    { cx: view.cx, cy: view.cy, zoom: view.zoom, iterFactor: ITER_FACTOR },
+    {
+      cx: fxParse(loc.centerX), cy: fxParse(loc.centerY),
+      zoom: Math.min(loc.zoom, maxZoomFor(currentFormula)),
+      iterFactor: iterFactorFor(loc),
+    });
   requestFrame();
 }
 
+// Fly from wherever we are to the selected gallery spot (no jump back to the start first).
 function setLocation() {
-  view.cx = fx(-0.5); view.cy = 0n; view.zoom = 1; ITER_FACTOR = 1;
   const loc = locations.find(l => l.name === gallery.value);
   if (loc) setActualLocation(loc);
+}
+
+function goHome() {
+  setActualLocation({ centerX: -0.5, centerY: 0, zoom: 1 });
+}
+
+// On-screen zoom buttons: zoom around the centre.
+function zoomButton(factor) {
+  smoothZoom(cssW() / 2, cssH() / 2, factor);
+}
+
+function setBrightness(v) {
+  renderer.brightness = +v;
+  localStorage.setItem('brightness', v);
   requestFrame();
+}
+
+// Detail slider: log2 of the iteration multiplier (-1 .. 3 = ×0.5 .. ×8).
+function setDetail(v) {
+  ITER_FACTOR = Math.pow(2, +v);
+  requestFrame();
+}
+
+function setScrollMode(m) {
+  scrollMode = m;
+  localStorage.setItem('scrollMode', m);
+}
+
+function toggleFullscreen() {
+  if (document.fullscreenElement) document.exitFullscreen();
+  else if (document.documentElement.requestFullscreen) document.documentElement.requestFullscreen().catch(() => {});
+}
+
+function copyLink() {
+  writeHash();
+  const url = location.href;
+  const done = () => toast('Link copied');
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(url).then(done, () => prompt('Copy this link:', url));
+  } else {
+    prompt('Copy this link:', url);
+  }
+}
+
+// ─── Go to coordinates (panel) ───────────────────────────────────────────────
+const NUM_RE = /^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$/;
+
+// "x, y" | "x y" | "(x, y)" | "x + yi" | "x - yi" -> [x, y] strings, or null.
+function splitPair(text) {
+  const t = text.trim().replace(/^\(|\)$/g, '');
+  let parts = t.split(/\s*[,;]\s*|\s+/).filter(Boolean);
+  if (parts.length === 2) return [parts[0], parts[1].replace(/i$/, '')];
+  const c = t.replace(/\s+/g, '');
+  if (!/i$/.test(c)) return null;
+  // split at the last + or - that isn't a leading sign or part of an exponent
+  for (let k = c.length - 2; k > 0; k--) {
+    if ((c[k] === '+' || c[k] === '-') && !/[eE]/.test(c[k - 1])) {
+      return [c.slice(0, k), c.slice(k, -1).replace(/^\+/, '')];
+    }
+  }
+  return null;
+}
+
+function fillGoto() {
+  const loc = getLocation();
+  document.getElementById('gotoX').value = loc.centerX;
+  document.getElementById('gotoY').value = loc.centerY;
+  document.getElementById('gotoZ').value = loc.zoom.toPrecision(6).replace(/\.?0+(e|$)/, '$1');
+  for (const id of ['gotoX', 'gotoY', 'gotoZ']) document.getElementById(id).classList.remove('bad');
+}
+
+function gotoCoords() {
+  const ex = document.getElementById('gotoX'), ey = document.getElementById('gotoY'), ez = document.getElementById('gotoZ');
+  const pair = splitPair(ex.value);
+  if (pair) { ex.value = pair[0]; ey.value = pair[1]; }
+  const x = ex.value.trim(), y = ey.value.trim(), zText = ez.value.trim();
+  const z = zText === '' ? view.zoom : Number(zText);
+  const okX = NUM_RE.test(x), okY = NUM_RE.test(y), okZ = Number.isFinite(z) && z > 0;
+  ex.classList.toggle('bad', !okX);
+  ey.classList.toggle('bad', !okY);
+  ez.classList.toggle('bad', !okZ);
+  if (!okX || !okY || !okZ) { toast('Enter numbers like -0.75, 0.1 or 1.5e-8'); return; }
+  const max = maxZoomFor(currentFormula);
+  if (z > max) toast(`This formula goes to zoom ${max.toExponential(0)}; flying there`, 2500);
+  setActualLocation({ centerX: x, centerY: y, zoom: z });
+}
+
+let toastTimer = null;
+function toast(msg, ms = 1600) {
+  const el = document.getElementById('toast');
+  el.textContent = msg;
+  el.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove('show'), ms);
+}
+
+// Show the "raise Detail" hint at most once per order of magnitude of zoom.
+let hintZoomDecade = null;
+function hintShownFor(zoom) {
+  const d = Math.floor(Math.log10(zoom));
+  if (d === hintZoomDecade) return true;
+  hintZoomDecade = d;
+  return false;
 }
 
 function getLocation() {

@@ -5,12 +5,12 @@ Read this before starting any task. Log every change here (see the rules in [CLA
 ## Current status
 
 - GPU rendering with WebGL2 (no libraries), smooth colouring, 11 formulas, 8 palettes (Space with stars is the default), gallery of presets, save to `localStorage`.
-- Phases 0, 1, 2 and the main part of 4 are on `main` and pushed (last push: pause/resume, 2026-12-18). The 2026-12-19 work below (name fade, 4 formulas, Save image, Auto explore) is in the working tree, not committed.
+- Phases 0, 1, 2 and the main part of 4 are on `main` and pushed, including the 2026-12-19 work (name fade, 4 formulas, Save image, Auto explore; commit 6a4e264).
 - Owner decisions (2026-12-18): deep zoom target is ~1e30; Phase 3 (deeper) not needed for now; keep the axes and zoom definition; Animation slider stays logarithmic.
 
 ## Next up
 
-- Owner to try Save image and Auto explore in their own browser; commit when happy.
+- Owner to try Save image and Auto explore in their own browser and on a phone.
 - Possible: better gallery spots for Power 5, Celtic and Buffalo (only overviews so far); palette editor; recording an auto explore as video.
 
 ## Change log

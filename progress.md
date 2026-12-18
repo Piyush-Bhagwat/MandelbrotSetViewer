@@ -17,6 +17,16 @@ Read this before starting any task. Log every change here (see the rules in [CLA
 
 Newest first. Format: date – what and why – files – open points.
 
+### 2026-12-18 – Pause / resume for fly-to
+- Owner asked for pause and resume. A small bar at the bottom centre (Pause/Resume + Stop) appears while a fly-to runs; Space pauses/resumes, Esc stops. Pausing freezes the fly-to, eased zoom and click glide; the frame loop then goes idle, so the paused view renders at full resolution and the GPU rests. Dragging, wheel or keyboard zoom cancel the paused flight. Toasts move above the bar while it shows; on phones the bar sits above the Explorer and zoom buttons.
+- Checked: bar hidden when idle, shown while flying; Pause freezes the flight and the renderer goes idle; Resume continues; real click on Pause then real Space presses toggle exactly once each (no double toggle from the focused button); Stop ends it and hides the bar; Space with nothing animating does nothing; no console errors.
+- Also: slider labels no longer wrap ("Animation ×0.10" took two lines); label column 88 → 104 px.
+- Files: `app.js`, `index.html`, `style.css`, `CLAUDE.md`, `progress.md`.
+
+### 2026-12-18 – Animation slider acts on a running fly-to
+- Owner: changing the slider during a fly-to didn't change its speed (the duration was fixed when the flight started). Now the flight's clock advances by dt × `ANIM_SPEED` each frame, so the slider takes effect at once; the eased zoom and click-to-centre glide already read it every frame.
+- Files: `app.js`, `index.html` (cache version), `CLAUDE.md`, `progress.md`.
+
 ### 2026-12-18 – New preset: FurthestWormhole
 - Owner's spot added to the built-in gallery (`data.js`, after the Mandelbrot "Wormhole", which it is inside): zoom 1e31 (the maximum), 5,470 iterations, centre kept as 40-digit strings so no precision is lost.
 - Files: `data.js`, `index.html` (cache version), `progress.md`.

@@ -44,6 +44,7 @@ let panAnim = null;             // click-to-centre: {cx, cy} target centre (BigI
 let lastClick = null;           // {cx, cy, t}: the last click/tap target, for double-click/tap
 
 let flight = null;              // fly-to in progress (see makeFlight)
+let animPaused = false;         // fly-to / eased zoom / glide frozen (Pause button, Space)
 let zoomAnim = null;            // smooth zoom in progress: {x, y, left (log of the zoom still to do)}
 let scrollMode = localStorage.getItem('scrollMode') || 'auto'; // wheel: 'auto' | 'zoom' | 'pan'
 const wheelGesture = { last: 0, trackpad: false };
@@ -129,6 +130,39 @@ function smoothZoom(x, y, factor) {
 
 function stopFlight() { flight = null; }
 
+// ─── Pause / resume ──────────────────────────────────────────────────────────
+function animationRunning() { return !!(flight || zoomAnim || panAnim); }
+
+function togglePause(on) {
+  if (!animationRunning()) { animPaused = false; updateFlightBar(); return; }
+  animPaused = typeof on === 'boolean' ? on : !animPaused;
+  updateFlightBar();
+  requestFrame();
+}
+
+// Stop button / Esc: end the fly-to (and any eased motion) where it is now.
+function stopAnimations() {
+  stopFlight();
+  zoomAnim = null;
+  panAnim = null;
+  animPaused = false;
+  updateFlightBar();
+  requestFrame();
+}
+
+// The Pause/Stop bar shows while a fly-to is running or paused.
+let flightBarState = '';
+function updateFlightBar() {
+  if (!animationRunning()) animPaused = false;
+  const state = flight ? (animPaused ? 'paused' : 'flying') : '';
+  if (state === flightBarState) return;
+  flightBarState = state;
+  document.getElementById('flightBar').classList.toggle('show', !!state);
+  const btn = document.getElementById('pauseBtn');
+  btn.textContent = animPaused ? '▶ Resume' : '❚❚ Pause';
+  btn.title = animPaused ? 'Resume the fly-to (Space)' : 'Pause the fly-to (Space)';
+}
+
 // ─── Fly-to: smooth and efficient zooming and panning ───────────────────────
 // van Wijk & Nuij (2003): the optimal path in (centre, log width) space. It zooms out just
 // enough to see both ends, then in, at constant perceived speed. u = distance travelled,
@@ -154,7 +188,7 @@ function makeFlight(from, to) {
     f.S = (f.r1 - f.r0) / RHO;
   }
   // Duration grows with the path length (constant perceived speed), within limits.
-  f.duration = Math.min(9000, Math.max(700, 500 + f.S * 230)) / ANIM_SPEED;
+  f.duration = Math.min(9000, Math.max(700, 500 + f.S * 230)); // at ×1; stepFlight scales the clock
   return f;
 }
 
@@ -177,7 +211,7 @@ function flightAt(f, s) {
 
 function stepFlight(dt) {
   const f = flight;
-  f.time += dt;
+  f.time += dt * ANIM_SPEED;      // read every frame, so the slider acts on a running flight
   const p = Math.min(1, f.time / f.duration);
   const e = easeInOut(p);
   const at = flightAt(f, e * f.S);
@@ -317,6 +351,7 @@ function frame(now) {
   drawOverlay();
   updateStats(maxIter);
   updateProgress(now);
+  updateFlightBar();
   updateJulia();
   if (!active && !moving) writeHash();
 
@@ -381,7 +416,7 @@ function updateMotion(k, dt) {
   }
 
   // ── Smooth zoom (wheel, double-click/tap, buttons) ──
-  if (zoomAnim) {
+  if (zoomAnim && !animPaused) {
     const step = zoomAnim.left * (1 - Math.exp(-dt * ANIM_SPEED / 80));
     zoomAnim.left -= step;
     zoomAt(zoomAnim.x, zoomAnim.y, Math.exp(step));
@@ -392,7 +427,7 @@ function updateMotion(k, dt) {
   }
 
   // ── Click-to-centre: glide the centre to the clicked point ──
-  if (panAnim) {
+  if (panAnim && !animPaused) {
     const a = 1 - Math.exp(-dt * ANIM_SPEED / 110);
     const dx = fxNum(panAnim.cx - view.cx), dy = fxNum(panAnim.cy - view.cy);
     if (Math.hypot(dx, dy) < 0.25 * s) {
@@ -404,9 +439,12 @@ function updateMotion(k, dt) {
   }
 
   // ── Fly-to ──
-  if (flight) stepFlight(dt);
+  if (flight && !animPaused) stepFlight(dt);
 
-  return zIn || zOut || vzoom !== 0 || inertialMove || !!flight || !!zoomAnim || !!panAnim || !!joystickOrigin ||
+  // While paused the animations don't count as activity: the frame loop goes idle (and the
+  // paused view is finished at full resolution) until Resume.
+  const animating = !animPaused && (!!flight || !!zoomAnim || !!panAnim);
+  return zIn || zOut || vzoom !== 0 || inertialMove || animating || !!joystickOrigin ||
     panning || cIn || cOut;
 }
 
@@ -850,7 +888,8 @@ window.addEventListener('keydown', e => {
     if (key === 'j') toggleJulia();
     if (key === 'n') toggleNames();
     if (key === 'c') clearOrbit();
-    if (key === 'escape') { stopFlight(); zoomAnim = null; panAnim = null; if (showOrbit) clearOrbit(); }
+    if (e.code === 'Space' && animationRunning()) togglePause();
+    if (key === 'escape') { stopAnimations(); if (showOrbit) clearOrbit(); }
     if (['KeyW', 'KeyS', 'Equal', 'Minus', 'NumpadAdd', 'NumpadSubtract'].includes(e.code)) {
       stopFlight(); zoomAnim = null;
     }

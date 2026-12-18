@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no, viewport-fit=cover">
   <title>Mandelbrot Explorer</title>
   <meta name="theme-color" content="#000000">
-  <link rel="stylesheet" type="text/css" href="style.css?v=17" />
+  <link rel="stylesheet" type="text/css" href="style.css?v=20" />
   <meta charset="utf-8" />
 </head>
 
@@ -74,6 +74,10 @@
   <canvas id="overlay"></canvas>
   <div id="fatal"></div>
   <div id="progress"></div>
+  <div id="flightBar" class="flight-bar" role="group" aria-label="Fly-to">
+    <button id="pauseBtn" onclick="togglePause()" title="Pause the fly-to (Space)">❚❚ Pause</button>
+    <button onclick="stopAnimations()" title="Stop here (Esc)">■ Stop</button>
+  </div>
   <div id="toast" role="status"></div>
   <div id="orbitChip" class="chip" role="status">
     <span class="chip-dot"></span><span id="orbitInfo">Orbit</span>
@@ -214,6 +218,7 @@
             <div class="help-row"><span>Fly, mouse steers</span><span class="hint"><kbd>W</kbd> <kbd>S</kbd></span></div>
             <div class="help-row"><span>Faster</span><span class="hint">hold <kbd>⇧</kbd></span></div>
             <div class="help-row"><span>Zoom out · stop</span><span class="hint"><kbd>R</kbd> · <kbd>Esc</kbd></span></div>
+            <div class="help-row"><span>Pause / resume a fly-to</span><span class="hint"><kbd>Space</kbd></span></div>
             <div class="help-row"><span>Panel · full screen · snapshot</span><span class="hint"><kbd>H</kbd> <kbd>F</kbd> <kbd>P</kbd></span></div>
             <div class="help-row"><span>Julia preview · clear orbit</span><span class="hint"><kbd>J</kbd> <kbd>C</kbd></span></div>
             <div class="help-row"><span>Spot names (click one to fly there)</span><span class="hint"><kbd>N</kbd></span></div>
@@ -256,14 +261,14 @@
 
   <audio id="stay" src="./STAY.mp3" loop></audio>
 
-  <script src="formulas.js?v=17"></script>
-  <script src="palettes.js?v=17"></script>
-  <script src="data.js?v=17"></script>
-  <script src="controls.js?v=17"></script>
-  <script src="bigfixed.js?v=17"></script>
-  <script src="renderer.js?v=17"></script>
-  <script src="julia.js?v=17"></script>
-  <script src="app.js?v=17"></script>
+  <script src="formulas.js?v=20"></script>
+  <script src="palettes.js?v=20"></script>
+  <script src="data.js?v=20"></script>
+  <script src="controls.js?v=20"></script>
+  <script src="bigfixed.js?v=20"></script>
+  <script src="renderer.js?v=20"></script>
+  <script src="julia.js?v=20"></script>
+  <script src="app.js?v=20"></script>
 </body>
 
 </html>

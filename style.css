@@ -218,6 +218,55 @@ canvas {
   color: orange;
 }
 
+/* ── fly-to controls (Pause / Resume, Stop) ─────────────────────────────────── */
+.flight-bar {
+  position: fixed;
+  left: 50%;
+  bottom: calc(24px + var(--safe-b));
+  z-index: 25;
+  display: flex;
+  gap: 4px;
+  padding: 4px;
+  border-radius: 999px;
+  background: var(--glass);
+  border: 0.5px solid var(--line-strong);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  transform: translate(-50%, 10px);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.2s, transform 0.2s;
+}
+
+.flight-bar.show {
+  opacity: 1;
+  transform: translate(-50%, 0);
+  pointer-events: auto;
+}
+
+.flight-bar button {
+  border: none;
+  border-radius: 999px;
+  padding: 7px 14px;
+  background: rgba(255, 255, 255, 0.08);
+  cursor: pointer;
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.flight-bar button:hover {
+  background: rgba(255, 255, 255, 0.18);
+}
+
+.flight-bar button:first-child {
+  min-width: 96px;
+}
+
+/* a toast during a fly-to goes above the bar */
+.flight-bar.show ~ #toast {
+  bottom: calc(76px + var(--safe-b));
+}
+
 /* ── orbit chip ───────────────────────────────────────────────────────────── */
 .chip {
   position: fixed;
@@ -581,12 +630,16 @@ select option {
 
 .slider-row {
   display: grid;
-  grid-template-columns: 88px 1fr;
+  grid-template-columns: 104px 1fr;
   align-items: center;
   gap: 8px;
   margin-top: 10px;
   font-size: 12px;
   color: var(--muted);
+}
+
+.slider-row label {
+  white-space: nowrap;
 }
 
 .slider-row select {
@@ -936,6 +989,15 @@ kbd {
   .chip {
     top: auto;
     bottom: calc(76px + var(--safe-b));
+  }
+
+  /* above the Explorer button and the zoom buttons */
+  .flight-bar {
+    bottom: calc(76px + var(--safe-b));
+  }
+
+  .flight-bar.show ~ #toast {
+    bottom: calc(128px + var(--safe-b));
   }
 
   /* No fullscreen API on iPhone; keep the stack short */

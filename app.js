@@ -60,7 +60,7 @@ let lastViewSig = '';
 let lastRenderMs = null;
 let timingJob = null;            // finished full-res job whose time is taken at the next frame
 let didWorkLastFrame = false;
-let snapRequested = false;
+let posterBusy = false;         // a poster is rendering: the frame loop stands still
 
 let frameScheduled = false;
 let lastFrameTime = 0;
@@ -128,10 +128,11 @@ function smoothZoom(x, y, factor) {
   requestFrame();
 }
 
-function stopFlight() { flight = null; }
+// Any user zoom/pan/drag stops a fly-to, and with it auto explore.
+function stopFlight() { flight = null; stopExplore(); }
 
 // ─── Pause / resume ──────────────────────────────────────────────────────────
-function animationRunning() { return !!(flight || zoomAnim || panAnim); }
+function animationRunning() { return !!(flight || zoomAnim || panAnim || explore); }
 
 function togglePause(on) {
   if (!animationRunning()) { animPaused = false; updateFlightBar(); return; }
@@ -154,13 +155,93 @@ function stopAnimations() {
 let flightBarState = '';
 function updateFlightBar() {
   if (!animationRunning()) animPaused = false;
-  const state = flight ? (animPaused ? 'paused' : 'flying') : '';
+  const state = flight || explore ? (explore ? 'x' : '') + (animPaused ? 'paused' : 'flying') : '';
   if (state === flightBarState) return;
   flightBarState = state;
   document.getElementById('flightBar').classList.toggle('show', !!state);
+  document.getElementById('flightLabel').hidden = !explore;
   const btn = document.getElementById('pauseBtn');
   btn.textContent = animPaused ? '▶ Resume' : '❚❚ Pause';
-  btn.title = animPaused ? 'Resume the fly-to (Space)' : 'Pause the fly-to (Space)';
+  btn.title = animPaused ? 'Resume (Space)' : 'Pause (Space)';
+}
+
+// ─── Auto explore ────────────────────────────────────────────────────────────
+// Once the view is sharp, look at it for a moment, then fly slowly to one of the most
+// detailed places near the middle: a pixel among the highest escape counts (those sit right
+// next to the set, where the detail is), 8–48× deeper. Back out when the view is mostly
+// inside the set, start over from home when it gets too deep. Any drag/zoom/Esc stops it.
+const EXPLORE_SPEED = 0.35;     // explore flights run at this × the Animation slider
+const EXPLORE_DWELL = 2500;     // ms to look at each place once it is sharp (÷ Animation speed)
+let explore = null;             // {readyAt, hops} while exploring
+
+function toggleExplore(on) {
+  on = typeof on === 'boolean' ? on : !explore;
+  if (on === !!explore) return;
+  explore = on ? { readyAt: 0, hops: 0 } : null;
+  if (on) { animPaused = false; toast('Auto explore · Space pauses · Esc or a drag stops', 3000); }
+  const b = document.getElementById('exploreBtn');
+  b.classList.toggle('on', on);
+  b.textContent = on ? '■ Stop exploring' : '✦ Auto explore';
+  updateFlightBar();
+  requestFrame();
+}
+
+function stopExplore() { if (explore) toggleExplore(false); }
+
+// Called every frame while exploring.
+function updateExplore(now, moving) {
+  if (!explore) return;
+  if (flight || zoomAnim || panAnim || animPaused || moving || renderer.busy || renderer.waitingForReference) {
+    if (flight) explore.readyAt = 0;
+    return;
+  }
+  const f = renderer.front;
+  if (!f || f.moving) return;
+  if (!explore.readyAt) {
+    const wait = EXPLORE_DWELL / Math.max(ANIM_SPEED, 0.25);
+    explore.readyAt = now + wait;
+    setTimeout(requestFrame, wait + 20);
+    return;
+  }
+  if (now < explore.readyAt) return;
+  explore.readyAt = 0;
+  exploreNext(f);
+}
+
+function exploreFly(cx, cy, zoom) {
+  setActualLocation({ centerX: cx, centerY: cy, zoom });
+  flight.to.iterFactor = ITER_FACTOR;   // keep the Detail setting
+  flight.speed = EXPLORE_SPEED;
+  explore.hops++;
+}
+
+function exploreNext(f) {
+  const maxZ = maxZoomFor(currentFormula);
+  if (view.zoom > maxZ / 30 || explore.hops >= 60) {          // deep enough: start over
+    explore.hops = 0;
+    exploreFly(fx(-0.5), 0n, 1);
+    return;
+  }
+  const backOut = () => exploreFly(view.cx, view.cy, Math.max(0.8, view.zoom / (20 + Math.random() * 40)));
+  if (renderer.insideFraction > 0.85) { backOut(); return; }
+  const { buf, w, h } = renderer._sample(f, 160);              // row 0 = top of the screen
+  const cand = [];
+  for (let y = Math.floor(h * 0.15); y < h * 0.85; y++) {
+    for (let x = Math.floor(w * 0.15); x < w * 0.85; x++) {
+      const raw = buf[(y * w + x) * 4];
+      if (raw) cand.push(raw, x, y);
+    }
+  }
+  if (cand.length < 60) { backOut(); return; }
+  const idx = [];
+  for (let i = 0; i < cand.length; i += 3) idx.push(i);
+  idx.sort((a, b) => cand[b] - cand[a]);
+  // Empty space: all counts within ~2 iterations, nothing to zoom into.
+  if (cand[idx[0]] - cand[idx[idx.length - 1]] < 512) { backOut(); return; }
+  const top = idx.slice(0, Math.max(5, Math.floor(idx.length * 0.02)));
+  const pick = top[Math.floor(Math.random() * top.length)];
+  const [ox, oy] = screenOffset((cand[pick + 1] + 0.5) / w * cssW(), (cand[pick + 2] + 0.5) / h * cssH());
+  exploreFly(view.cx + fx(ox), view.cy + fx(oy), Math.min(maxZ, view.zoom * (8 + Math.random() * 40)));
 }
 
 // ─── Fly-to: smooth and efficient zooming and panning ───────────────────────
@@ -211,7 +292,7 @@ function flightAt(f, s) {
 
 function stepFlight(dt) {
   const f = flight;
-  f.time += dt * ANIM_SPEED;      // read every frame, so the slider acts on a running flight
+  f.time += dt * ANIM_SPEED * (f.speed || 1); // read every frame: the slider acts on a running flight
   const p = Math.min(1, f.time / f.duration);
   const e = easeInOut(p);
   const at = flightAt(f, e * f.S);
@@ -289,6 +370,7 @@ function requestFrame() {
 
 function frame(now) {
   frameScheduled = false;
+  if (posterBusy) return;         // the GPU is busy with poster tiles; the screen keeps its frame
   const dt = lastFrameTime ? Math.min(now - lastFrameTime, 100) : 16.667;
   lastFrameTime = now;
   const k = dt / 16.667;
@@ -347,11 +429,11 @@ function frame(now) {
   }
 
   renderer.draw(view);
-  if (snapRequested) { snapRequested = false; saveSnapshot(); }
   drawOverlay();
   updateStats(maxIter);
   updateProgress(now);
   updateFlightBar();
+  updateExplore(now, moving);
   updateJulia();
   if (!active && !moving) writeHash();
 
@@ -487,9 +569,11 @@ function drawOverlay() {
 // ─── Names of gallery and saved spots ────────────────────────────────────────
 // A spot's name is drawn at its exact coordinate while it is on screen and the zoom is
 // between NAME_RANGE[0] decades shallower and NAME_RANGE[1] decades deeper than the spot's
-// own zoom (faded over the last half decade). Where names would overlap, the spot whose zoom
+// own zoom. Above the spot it fades in over the last half decade; past the spot it stays
+// until 2× deeper, then fades out gradually and is gone at 100×. Where names would overlap, the spot whose zoom
 // is closest to the current one wins. Clicking a name flies to the spot.
-const NAME_RANGE = [4, 3];      // 10,000× shallower .. 1,000× deeper
+const NAME_RANGE = [4, 2];      // 10,000× shallower .. 100× deeper
+const NAME_FADE_FROM = 0.3;     // past the spot: full until 2× deeper, then fading out gradually
 const NAME_FONT = `600 12px ${getComputedStyle(document.documentElement).getPropertyValue('--font') || 'sans-serif'}`;
 
 function locPoint(loc) {
@@ -510,7 +594,11 @@ function drawNames() {
     const p = locPoint(loc);
     const x = W / 2 + fxNum(p.cx - view.cx) / s, y = H / 2 + fxNum(p.cy - view.cy) / s;
     if (x < -10 || y < -10 || x > W + 10 || y > H + 10) continue;
-    shown.push({ loc, x, y, pri: Math.abs(r), alpha: Math.min(1, (r + NAME_RANGE[0]) / 0.5, (NAME_RANGE[1] - r) / 0.5) });
+    const fadeIn = (r + NAME_RANGE[0]) / 0.5;                                   // far above: quick fade
+    const fadeOut = (NAME_RANGE[1] - r) / (NAME_RANGE[1] - NAME_FADE_FROM);     // zoomed past: slow fade
+    const alpha = Math.min(1, fadeIn, fadeOut);
+    if (alpha < 0.03) continue;
+    shown.push({ loc, x, y, pri: Math.abs(r), alpha });
   }
   if (!shown.length) return;
   shown.sort((a, b) => a.pri - b.pri);
@@ -875,6 +963,10 @@ function typingInForm(e) {
 }
 
 window.addEventListener('keydown', e => {
+  if (document.getElementById('posterModal').classList.contains('show')) {
+    if (e.key === 'Escape') closePoster();             // cancels a running render too
+    return;                                            // no view shortcuts behind the dialog
+  }
   if (typingInForm(e)) return;
   if (e.code.startsWith('Arrow') || e.code === 'Space') e.preventDefault();
   if (e.ctrlKey || e.metaKey || e.altKey) return;   // leave browser shortcuts alone
@@ -887,6 +979,7 @@ window.addEventListener('keydown', e => {
     if (key === 'f') toggleFullscreen();
     if (key === 'j') toggleJulia();
     if (key === 'n') toggleNames();
+    if (key === 'e') toggleExplore();
     if (key === 'c') clearOrbit();
     if (e.code === 'Space' && animationRunning()) togglePause();
     if (key === 'escape') { stopAnimations(); if (showOrbit) clearOrbit(); }
@@ -1134,21 +1227,187 @@ function getLocation() {
   };
 }
 
-function takeSnap() {
-  snapRequested = true;
-  requestFrame();
+// ─── Save image (poster) ─────────────────────────────────────────────────────
+// The image is rendered off-screen in square tiles at any size (up to 16384 px a side),
+// optionally supersampled (several samples per pixel, averaged: smooth edges), with the
+// screen's colours and stars. It frames everything visible on screen; if its shape differs,
+// it shows more above/below or left/right. Settings are remembered.
+const POSTER_SIZES = {
+  screen: null, hd: [1920, 1080], qhd: [2560, 1440], uhd: [3840, 2160], '8k': [7680, 4320], square: [4096, 4096],
+};
+const POSTER_MAX_SIDE = 16384, POSTER_MAX_MP = 120;
+let posterRun = null;           // {cancel} while rendering
+
+function posterEl(id) { return document.getElementById(id); }
+
+function takeSnap() { openPoster(); }
+
+function openPoster() {
+  const saved = JSON.parse(localStorage.getItem('poster') || '{}');
+  posterEl('posterSize').value = saved.size || 'uhd';
+  posterEl('posterOrient').value = saved.orient || (cssW() >= cssH() ? 'landscape' : 'portrait');
+  posterEl('posterW').value = saved.w || 3840;
+  posterEl('posterH').value = saved.h || 2160;
+  posterEl('posterAA').value = saved.aa || '2';
+  posterEl('posterDetail').value = saved.detail || '1';
+  posterEl('posterFormat').value = saved.format || 'png';
+  posterEl('posterProgress').classList.remove('show');
+  posterEl('posterGo').disabled = false;
+  updatePosterForm();
+  posterEl('posterModal').classList.add('show');
 }
 
-// Called right after drawing, while the WebGL drawing buffer still holds the frame.
-function saveSnapshot() {
-  canvas.toBlob(blob => {
-    if (!blob) return;
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
-    a.download = 'mandelbrot.png';
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-  }, 'image/png');
+function closePoster() {
+  if (posterRun) { posterRun.cancel = true; return; }  // the run cleans up and closes
+  posterEl('posterModal').classList.remove('show');
+}
+
+function posterSettings() {
+  const size = posterEl('posterSize').value;
+  let w, h;
+  if (size === 'screen') { w = renderer.W; h = renderer.H; }
+  else if (size === 'custom') { w = Math.round(+posterEl('posterW').value); h = Math.round(+posterEl('posterH').value); }
+  else {
+    [w, h] = POSTER_SIZES[size];
+    const portrait = posterEl('posterOrient').value === 'portrait';
+    if (portrait !== h > w) [w, h] = [h, w];
+  }
+  return {
+    size, w, h,
+    orient: posterEl('posterOrient').value,
+    aa: +posterEl('posterAA').value,
+    detail: +posterEl('posterDetail').value,
+    format: posterEl('posterFormat').value,
+  };
+}
+
+function posterError(s) {
+  if (!(s.w >= 16 && s.h >= 16)) return 'Width and height must be at least 16 px';
+  if (s.w > POSTER_MAX_SIDE || s.h > POSTER_MAX_SIDE) return `At most ${POSTER_MAX_SIDE} px a side`;
+  if (s.w * s.h / 1e6 > POSTER_MAX_MP) return `At most ${POSTER_MAX_MP} megapixels`;
+  return '';
+}
+
+// Show/hide the size fields and estimate the size and time.
+function updatePosterForm() {
+  const s = posterSettings();
+  posterEl('posterCustom').hidden = s.size !== 'custom';
+  posterEl('posterOrientRow').hidden = s.size === 'screen' || s.size === 'custom' || s.size === 'square';
+  const err = posterError(s);
+  let info = err;
+  if (!err) {
+    const mp = s.w * s.h / 1e6;
+    info = `${s.w} × ${s.h} px · ${mp < 10 ? mp.toFixed(1) : Math.round(mp)} MP`;
+    if (lastRenderMs) {
+      const sec = lastRenderMs / 1000 * (s.w * s.h * s.aa * s.aa) / (renderer.W * renderer.H) * s.detail;
+      info += ` · about ${sec < 60 ? Math.max(1, Math.round(sec)) + ' s' : Math.round(sec / 60) + ' min'}`;
+    }
+  }
+  posterEl('posterInfo').textContent = info;
+  posterEl('posterInfo').classList.toggle('bad', !!err);
+  posterEl('posterGo').disabled = !!err || !!posterRun;
+}
+
+const nextFrame = () => new Promise(r => requestAnimationFrame(r));
+
+async function renderPoster() {
+  const s = posterSettings();
+  if (posterError(s) || posterRun) return;
+  localStorage.setItem('poster', JSON.stringify({
+    size: s.size, orient: s.orient, w: posterEl('posterW').value, h: posterEl('posterH').value,
+    aa: String(s.aa), detail: String(s.detail), format: s.format,
+  }));
+  const run = posterRun = { cancel: false };
+  const cancelled = () => run.cancel;
+  stopAnimations();
+  stopExplore();
+  posterBusy = true;
+  posterEl('posterGo').disabled = true;
+  posterEl('posterProgress').classList.add('show');
+  const bar = posterEl('posterBar'), label = posterEl('posterLabel');
+
+  try {
+    // Frame: everything on screen, extended on the axis where the shapes differ.
+    const screenW = 4 / view.zoom, screenH = screenW * renderer.H / renderer.W;
+    const widthC = Math.max(screenW, screenH * s.w / s.h);
+    const ss = s.aa, IW = s.w * ss, IH = s.h * ss;
+    const step = widthC / IW;
+    const zoom = 4 / widthC;
+    const maxIter = getIterations() * s.detail;
+    const starDpr = renderer.dpr * (4 / (view.zoom * renderer.W)) / step;
+    const T = ss * Math.floor(1024 / ss), To = T / ss;
+    const nx = Math.ceil(IW / T), ny = Math.ceil(IH / T), total = nx * ny;
+    renderer.posterTarget(T);
+
+    const out = document.createElement('canvas');
+    out.width = s.w; out.height = s.h;
+    const octx2 = out.getContext('2d');
+    const img = octx2.createImageData(To, To);
+    const inv = 1 / (ss * ss);
+    let budget = workBudget;
+
+    for (let ty = 0; ty < ny && !run.cancel; ty++) {
+      for (let tx = 0; tx < nx && !run.cancel; tx++) {
+        const done = ty * nx + tx;
+        label.textContent = `Rendering tile ${done + 1} of ${total}…`;
+        const dx = (tx * T + T / 2 - IW / 2) * step, dy = (ty * T + T / 2 - IH / 2) * step;
+        const j = renderer.posterJob({ cx: view.cx + fx(dx), cy: view.cy + fx(dy), zoom, step, T, maxIter, formula: currentFormula });
+        await renderer.ensureReference(j, cancelled);
+        // Rows in chunks sized to keep each GPU submission short (no freezes, no driver reset).
+        for (let y = 0; y < T && !run.cancel;) {
+          const n = Math.max(1, Math.min(T - y, Math.round(budget / (T * renderer.estimatedIters(maxIter) * j.cost))));
+          const t0 = performance.now();
+          renderer.posterRows(j, y, n);
+          y += n;
+          await nextFrame();
+          const dt = performance.now() - t0;
+          budget = dt > 40 ? budget * Math.max(0.4, 25 / dt) : dt < 22 ? budget * 1.2 : budget;
+          bar.style.transform = `scaleX(${(done + y / T) / total})`;
+        }
+        if (run.cancel) break;
+        // Colour, read back, average ss×ss blocks (and flip: GL rows are bottom-up).
+        const buf = renderer.posterColour(j, starDpr);
+        const d = img.data;
+        for (let oy = 0; oy < To; oy++) {
+          for (let ox = 0; ox < To; ox++) {
+            let r = 0, g = 0, b = 0;
+            for (let sy = 0; sy < ss; sy++) {
+              let i = ((T - 1 - (oy * ss + sy)) * T + ox * ss) * 4;
+              for (let sx = 0; sx < ss; sx++, i += 4) { r += buf[i]; g += buf[i + 1]; b += buf[i + 2]; }
+            }
+            const o = (oy * To + ox) * 4;
+            d[o] = r * inv; d[o + 1] = g * inv; d[o + 2] = b * inv; d[o + 3] = 255;
+          }
+        }
+        octx2.putImageData(img, tx * To, ty * To, 0, 0, Math.min(To, s.w - tx * To), Math.min(To, s.h - ty * To));
+      }
+    }
+
+    if (!run.cancel) {
+      label.textContent = 'Saving…';
+      await nextFrame();
+      const type = s.format === 'jpeg' ? 'image/jpeg' : 'image/png';
+      const blob = await new Promise(r => out.toBlob(r, type, 0.92));
+      if (!blob) throw new Error('the browser could not encode an image this big');
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = `${currentFormula}-${s.w}x${s.h}.${s.format === 'jpeg' ? 'jpg' : 'png'}`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+      toast(`Saved ${s.w} × ${s.h} image`);
+    }
+  } catch (e) {
+    console.error(e);
+    toast('Could not save the image: ' + e.message, 4000);
+  } finally {
+    renderer.freePoster();
+    posterRun = null;
+    posterBusy = false;
+    posterEl('posterProgress').classList.remove('show');
+    posterEl('posterModal').classList.remove('show');
+    bar.style.transform = 'scaleX(0)';
+    requestFrame();
+  }
 }
 
 init();

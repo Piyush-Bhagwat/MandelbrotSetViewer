@@ -27,12 +27,17 @@
 //                  which holds detail to roughly zoom 1e12.
 // The view centre is a BigInt fixed-point number (bigfixed.js), so it never loses precision.
 
-const FORMULA_IDS = { mandelbrot: 0, burning: 1, tricorn: 2, power3: 3, perpendicular: 4, omlet: 5, linear: 6 };
+const FORMULA_IDS = {
+  mandelbrot: 0, burning: 1, tricorn: 2, power3: 3, perpendicular: 4, omlet: 5, linear: 6,
+  power4: 7, power5: 8, celtic: 9, buffalo: 10,
+};
+// Degree of each formula (by id), for the smooth iteration count: log_d(...).
+const FORMULA_DEGREE = [2, 2, 2, 3, 2, 2, 2, 4, 5, 2, 2];
 const ESCAPE_RADIUS = 256.0;
 const DF64_STEP = 2e-5;
 const MODE_F32 = 0, MODE_DF64 = 1, MODE_PERTURB = 2, MODE_PERTURB_DF = 3;
 const MODE_COST = [1, 10, 2, 14];             // rough cost of one iteration, relative to float32
-const PERTURB_FORMULAS = new Set(['mandelbrot', 'tricorn', 'power3']);
+const PERTURB_FORMULAS = new Set(['mandelbrot', 'tricorn', 'power3', 'power4']);
 const PERTURB_MAX_ZOOM = 1e31;
 const DF64_MAX_ZOOM = 120657239077606;
 const ORBIT_TEX_W = 2048;                     // reference orbit texture width (texels)
@@ -43,6 +48,7 @@ const REF_MAX_DIST = 2;                       // reuse a ref up to this many vie
 function maxZoomFor(formula) {
   return PERTURB_FORMULAS.has(formula) ? PERTURB_MAX_ZOOM : DF64_MAX_ZOOM;
 }
+const MIN_SPREAD = 2;           // iterations: least range of the colour stops (see _measureColour)
 const ESCAPED_BRIGHTNESS = 1.25; // the CPU renderer brightened escaped pixels by ~1.1–1.4
 
 // One step z -> f(z) + c of every formula in float32, selected by FORMULA (see FORMULA_IDS).
@@ -62,6 +68,18 @@ const FSTEP_F32 = `vec2 fstep(vec2 z, vec2 c) {
   return vec2(a * a - b * b, a * b) + c;                      // omlet
 #elif FORMULA == 6
   return vec2(a * a - b * b + a, 2.0 * a * b + b) + c;        // linear term
+#elif FORMULA == 7 || FORMULA == 8
+  float a2 = a * a, b2 = b * b;
+  vec2 z4 = vec2(a2 * a2 - 6.0 * a2 * b2 + b2 * b2, 4.0 * a * b * (a2 - b2));
+#if FORMULA == 7
+  return z4 + c;                                              // power 4
+#else
+  return vec2(z4.x * a - z4.y * b, z4.x * b + z4.y * a) + c;  // power 5
+#endif
+#elif FORMULA == 9
+  return vec2(abs(a * a - b * b), 2.0 * a * b) + c;           // celtic
+#elif FORMULA == 10
+  return vec2(abs(a * a - b * b), -2.0 * abs(a * b)) + c;     // buffalo
 #else
   return vec2(a * a - b * b, 2.0 * a * b) + c;                // mandelbrot
 #endif
@@ -94,11 +112,7 @@ const float ESC2 = ESC * ESC;
 
 // Smooth (continuous) iteration count: n + 1 - log_d(log|z| / log R).
 uint encode(int n, float mag2) {
-#if FORMULA == 3
-  const float LOG_D = 1.0986123; // log(3)
-#else
-  const float LOG_D = 0.6931472; // log(2)
-#endif
+  const float LOG_D = ${Math.log(FORMULA_DEGREE[formulaId] || 2).toFixed(7)}; // log(degree)
   float v = float(n) + 1.0 - log(0.5 * log(mag2) / log(ESC)) / LOG_D;
   return uint(max(v, 0.0) * 256.0) + 1u;
 }
@@ -176,6 +190,20 @@ void dstep(inout vec2 a, inout vec2 b, vec2 ca, vec2 cb) {
   na = dsSub(aa, bb); nb = ab;
 #elif FORMULA == 6
   na = dsAdd(dsSub(aa, bb), a); nb = dsAdd(2.0 * ab, b);
+#elif FORMULA == 7 || FORMULA == 8
+  vec2 r2 = dsSub(aa, bb), i2 = 2.0 * ab;                      // z^2
+  vec2 r4 = dsSub(dsMul(r2, r2), dsMul(i2, i2));               // z^4
+  vec2 i4 = 2.0 * dsMul(r2, i2);
+#if FORMULA == 7
+  na = r4; nb = i4;
+#else
+  na = dsSub(dsMul(r4, a), dsMul(i4, b));                      // z^5 = z^4 z
+  nb = dsAdd(dsMul(r4, b), dsMul(i4, a));
+#endif
+#elif FORMULA == 9
+  na = dsAbs(dsSub(aa, bb)); nb = 2.0 * ab;                    // celtic
+#elif FORMULA == 10
+  na = dsAbs(dsSub(aa, bb)); nb = -2.0 * dsAbs(ab);            // buffalo
 #else
   na = dsSub(aa, bb); nb = 2.0 * ab;
 #endif
@@ -221,6 +249,9 @@ vec2 pstep(vec2 Z, vec2 dz, vec2 dc) {
   return vec2(t.x, -t.y) + dc;
 #elif FORMULA == 3
   return cmul(dz, 3.0 * cmul(Z, Z) + 3.0 * cmul(Z, dz) + cmul(dz, dz)) + dc; // z^3
+#elif FORMULA == 7
+  vec2 Z2 = cmul(Z, Z), d2 = cmul(dz, dz);                          // z^4
+  return cmul(dz, 4.0 * cmul(Z2, Z) + 6.0 * cmul(Z2, dz) + 4.0 * cmul(Z, d2) + cmul(d2, dz)) + dc;
 #else
   return cmul(dz, 2.0 * Z + dz) + dc;                              // z^2
 #endif
@@ -277,6 +308,18 @@ void pstepD(vec2 Zr, vec2 Zi, inout vec2 wr, inout vec2 wi, vec2 cr, vec2 ci) {
   vec2 sr = dsAdd(dsAdd(dsMul(three, z2r), dsMul(three, zdr)), d2r);
   vec2 si = dsAdd(dsAdd(dsMul(three, z2i), dsMul(three, zdi)), d2i);
   cdMul(wr, wi, sr, si, tr, ti);                    // w (3Z^2 + 3Z dz + dz^2)
+#elif FORMULA == 7
+  vec2 z2r, z2i, z3r, z3i, d2r, d2i, d3r, d3i, a1r, a1i, a2r, a2i;
+  cdMul(Zr, Zi, Zr, Zi, z2r, z2i);
+  cdMul(z2r, z2i, Zr, Zi, z3r, z3i);                // Z^3
+  cdMul(dr, di, dr, di, d2r, d2i);
+  cdMul(d2r, d2i, dr, di, d3r, d3i);                // dz^3
+  cdMul(z2r, z2i, dr, di, a1r, a1i);                // Z^2 dz
+  cdMul(Zr, Zi, d2r, d2i, a2r, a2i);                // Z dz^2
+  vec2 four = vec2(4.0, 0.0), six = vec2(6.0, 0.0);
+  vec2 sr = dsAdd(dsAdd(dsMul(four, z3r), dsMul(six, a1r)), dsAdd(dsMul(four, a2r), d3r));
+  vec2 si = dsAdd(dsAdd(dsMul(four, z3i), dsMul(six, a1i)), dsAdd(dsMul(four, a2i), d3i));
+  cdMul(wr, wi, sr, si, tr, ti);                    // w (4Z^3 + 6Z^2 dz + 4Z dz^2 + dz^3)
 #else
   cdMul(wr, wi, dsAdd(2.0 * Zr, dr), dsAdd(2.0 * Zi, di), tr, ti); // w (2Z + dz)
 #if FORMULA == 2
@@ -520,7 +563,7 @@ class FractalRenderer {
     this.improveStreak = 0;  // consecutive "better reference" requests (safety cap)
     this.improveBlocked = false; // the last improvement didn't give a longer orbit: stop here
     this.onChange = null;    // called when a reference arrives (the app requests a frame)
-    this.orbitWorker = new Worker('orbit-worker.js?v=20'); // bump ?v= together with index.html
+    this.orbitWorker = new Worker('orbit-worker.js?v=26'); // bump ?v= together with index.html
     this.orbitWorker.onmessage = e => this._onRef(e.data);
     this.orbitWorker.onerror = e => { console.error('orbit worker:', e.message); this.refPending = null; };
     this.pick = null;        // {tex, fbo, w, h} small R32UI copy for the colour range
@@ -696,13 +739,39 @@ class FractalRenderer {
     }
 
     const n = Math.max(1, Math.min(Math.ceil(rows), j.th - j.rowsDone));
-    const slot = this.slots[1 - this.frontSlot];
+    this._runCompute(j, this.slots[1 - this.frontSlot].fbo, j.rowsDone, n);
+
+    j.rowsDone += n;
+    if (j.rowsDone >= j.th) {
+      j.elapsed = performance.now() - j.started;
+      this.front = j;
+      this.frontSlot = 1 - this.frontSlot;
+      this.job = null;
+      if (!j.moving) {
+        this._measureColour(this._sample(j));
+        if (perturb) this._maybeImproveRef(j);
+      } else if (!this.asyncRead && performance.now() - this.lastMoveMeasure > 150) {
+        // Keep the colour mapping current while moving (a long fly-to changes the counts a
+        // lot). Read back asynchronously: a synchronous read would wait for the GPU and
+        // stall the frame by 100–300 ms at deep zoom.
+        this.lastMoveMeasure = performance.now();
+        this._startAsyncSample(j, 128);
+      }
+      return true;
+    }
+    return false;
+  }
+
+  /** Run the compute shader of job j for rows y0 .. y0+n-1 into the R32UI target `fbo`. */
+  _runCompute(j, fbo, y0, n) {
+    const gl = this.gl;
+    const perturb = j.mode === MODE_PERTURB || j.mode === MODE_PERTURB_DF;
     const prog = this._computeProgram(j.formula, j.mode);
 
-    gl.bindFramebuffer(gl.FRAMEBUFFER, slot.fbo);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
     gl.viewport(0, 0, j.tw, j.th);
     gl.enable(gl.SCISSOR_TEST);
-    gl.scissor(0, j.rowsDone, j.tw, n);
+    gl.scissor(0, y0, j.tw, n);
     gl.useProgram(prog.p);
     gl.bindVertexArray(this.vao);
     gl.uniform1f(prog.u.uStep, j.step);
@@ -735,26 +804,6 @@ class FractalRenderer {
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     gl.disable(gl.SCISSOR_TEST);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-
-    j.rowsDone += n;
-    if (j.rowsDone >= j.th) {
-      j.elapsed = performance.now() - j.started;
-      this.front = j;
-      this.frontSlot = 1 - this.frontSlot;
-      this.job = null;
-      if (!j.moving) {
-        this._measureColour(this._sample(j));
-        if (perturb) this._maybeImproveRef(j);
-      } else if (!this.asyncRead && performance.now() - this.lastMoveMeasure > 150) {
-        // Keep the colour mapping current while moving (a long fly-to changes the counts a
-        // lot). Read back asynchronously: a synchronous read would wait for the GPU and
-        // stall the frame by 100–300 ms at deep zoom.
-        this.lastMoveMeasure = performance.now();
-        this._startAsyncSample(j, 128);
-      }
-      return true;
-    }
-    return false;
   }
 
   _map(t, view) {
@@ -981,6 +1030,17 @@ class FractalRenderer {
     for (let k = 0; k < COLOUR_P.length; k++) {
       target[k] = sorted[Math.min(sorted.length - 1, Math.floor(COLOUR_P[k] * sorted.length))];
     }
+    // A (nearly) flat view, e.g. deep in empty space, has its counts within a fraction of an
+    // iteration; stretched over the whole palette, the 1/256 storage steps would show as hard
+    // edged blocks. Below MIN_SPREAD iterations, blend towards stops of that width around the median.
+    const last = target.length - 1, mid = last >> 1, spread = target[last] - target[0];
+    if (spread < MIN_SPREAD) {
+      const w = spread / MIN_SPREAD, span = COLOUR_T[last] - COLOUR_T[0];
+      for (let k = 0; k <= last; k++) {
+        const even = target[mid] + (COLOUR_T[k] - COLOUR_T[mid]) / span * MIN_SPREAD;
+        target[k] = w * target[k] + (1 - w) * even;
+      }
+    }
     this.stopsTarget = target;
     if (!this.stops) this.stops = target.slice();
   }
@@ -1078,9 +1138,9 @@ class FractalRenderer {
    * out, so stars stream outwards at any depth. The view centre's cell index and position in it
    * come from the BigInt centre, so stars stay fixed in the plane even at 1e30.
    */
-  _starLayers(view) {
-    const s = 4 / (view.zoom * this.W);           // complex units per device px
-    const B = 24 * this.dpr;                       // smallest cell size (device px)
+  _starLayers(view, W = this.W, dpr = this.dpr) {
+    const s = 4 / (view.zoom * W);                 // complex units per device px
+    const B = 24 * dpr;                            // smallest cell size (device px)
     const m0 = Math.ceil(Math.log2(B * s));
     const a = new Float32Array(16), i = new Int32Array(12);
     const sm = (e0, e1, x) => { const t = Math.min(1, Math.max(0, (x - e0) / (e1 - e0))); return t * t * (3 - 2 * t); };
@@ -1100,6 +1160,99 @@ class FractalRenderer {
       i.set([ix, iy, m & 1023], k * 3);
     }
     return { a, i };
+  }
+
+  // ── posters: big images rendered off-screen in square tiles ──────────────
+  // The screen's jobs and textures are not touched, so the view comes back as it was.
+
+  /** T×T compute target (R32UI) and colour target (RGBA8) for poster tiles. */
+  posterTarget(T) {
+    if (this.poster && this.poster.T === T) return this.poster;
+    this.freePoster();
+    const gl = this.gl;
+    const slot = this._makeSlot(T, T);
+    const ctex = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, ctex);
+    gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, T, T);
+    const cfbo = gl.createFramebuffer();
+    gl.bindFramebuffer(gl.FRAMEBUFFER, cfbo);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, ctex, 0);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    this.poster = { T, slot, ctex, cfbo, buf: new Uint8Array(T * T * 4) };
+    return this.poster;
+  }
+
+  freePoster() {
+    const P = this.poster;
+    if (!P) return;
+    const gl = this.gl;
+    gl.deleteTexture(P.slot.tex); gl.deleteFramebuffer(P.slot.fbo);
+    gl.deleteTexture(P.ctex); gl.deleteFramebuffer(P.cfbo);
+    this.poster = null;
+  }
+
+  /** One poster tile: T×T texels of `step` complex units, centred on (cx, cy) (BigInt). */
+  posterJob({ cx, cy, zoom, step, T, maxIter, formula }) {
+    const mode = step >= DF64_STEP ? MODE_F32 : !PERTURB_FORMULAS.has(formula) ? MODE_DF64 : MODE_PERTURB_DF;
+    return { tw: T, th: T, step, cx, cy, zoom, maxIter: Math.max(1, Math.round(maxIter)), formula, mode, cost: MODE_COST[mode] };
+  }
+
+  /** Wait until job j has a usable reference orbit (perturbation only). */
+  async ensureReference(j, cancelled = () => false) {
+    if (j.mode !== MODE_PERTURB && j.mode !== MODE_PERTURB_DF) return;
+    while (!this._refUsable(j) && !cancelled()) {
+      if (!this.refPending) this._requestRef(j.cx, j.cy, j, false);
+      await new Promise(r => setTimeout(r, 50));
+    }
+  }
+
+  /** Compute rows y0 .. y0+n-1 of poster tile j. */
+  posterRows(j, y0, n) {
+    this._runCompute(j, this.poster.slot.fbo, y0, n);
+  }
+
+  /**
+   * Colour the finished tile with the screen's colour mapping, palette and stars, and read it
+   * back: RGBA bytes, T×T, bottom row first (GL order). starDpr scales the stars so the image
+   * looks like a bigger version of the screen.
+   */
+  posterColour(j, starDpr) {
+    const gl = this.gl, P = this.poster, T = P.T;
+    const { p, u } = this.display;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, P.cfbo);
+    gl.viewport(0, 0, T, T);
+    gl.useProgram(p);
+    gl.bindVertexArray(this.vao);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, P.slot.tex);
+    gl.activeTexture(gl.TEXTURE1);
+    gl.bindTexture(gl.TEXTURE_2D, P.slot.tex);
+    gl.activeTexture(gl.TEXTURE2);
+    gl.bindTexture(gl.TEXTURE_2D, this.paletteTex);
+    gl.uniform1i(u.uTex0, 0);
+    gl.uniform1i(u.uTex1, 1);
+    gl.uniform1i(u.uPalette, 2);
+    gl.uniform3fv(u.uMap0, [1, 0, 0]);                 // texel = screen px, 1:1
+    gl.uniform2i(u.uValid0, T, T);
+    gl.uniform2i(u.uValid1, 0, 0);
+    const stops = this.stopsTarget || Float32Array.from(COLOUR_T, t => t * j.maxIter);
+    gl.uniform1fv(u['uStopV[0]'], stops);
+    const g = 1 / Math.pow(2, this.brightness);
+    gl.uniform1fv(u['uStopT[0]'], COLOUR_T.map(t => Math.pow(t, g)));
+    gl.uniform1f(u.uScreenH, T);
+    gl.uniform1f(u.uBright, ESCAPED_BRIGHTNESS);
+    gl.uniform1i(u.uStars, this.stars ? 1 : 0);
+    if (this.stars) {
+      const L = this._starLayers({ cx: j.cx, cy: j.cy, zoom: 4 / (j.step * T) }, T, starDpr);
+      gl.uniform2f(u.uHalf, T / 2, T / 2);
+      gl.uniform1f(u.uDpr, starDpr);
+      gl.uniform4fv(u['uStarA[0]'], L.a);
+      gl.uniform3iv(u['uStarI[0]'], L.i);
+    }
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    gl.readPixels(0, 0, T, T, gl.RGBA, gl.UNSIGNED_BYTE, P.buf);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    return P.buf;
   }
 
   /** Debug helper: raw values of the front texture at texel (x, y) (row 0 = top). */

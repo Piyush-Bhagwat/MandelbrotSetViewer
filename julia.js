@@ -36,11 +36,7 @@ void main() {
     z = fstep(z, uC);
     float m = dot(z, z);
     if (m > 65536.0) {
-#if FORMULA == 3
-      const float LOG_D = 1.0986123;
-#else
-      const float LOG_D = 0.6931472;
-#endif
+      const float LOG_D = ${Math.log(FORMULA_DEGREE[formulaId] || 2).toFixed(7)};
       float v = float(n) + 1.0 - log(0.5 * log(m) / log(256.0)) / LOG_D;
       float t = pow(clamp(v / float(uMaxIter), 0.0, 1.0), uGamma);
       fragColor = vec4(min(texture(uPalette, vec2((t * 255.0 + 0.5) / 256.0, 0.5)).rgb * uBright, vec3(1.0)), 1.0);

@@ -366,7 +366,12 @@ let locations = [
         "iteration": 200,
         "name": "Thew ",
         "formula": "linear"
-    }
+    },
+    { "name": "Power 4 · whole set", "formula": "power4", "zoom": 1.7, "centerX": -0.19, "centerY": 0, "iteration": 200 },
+    { "name": "Power 4 · Valley", "formula": "power4", "zoom": 30250, "centerX": "0.73513998700802766158", "centerY": "-0.30223238543953962639", "iteration": 900 },
+    { "name": "Power 5 · whole set", "formula": "power5", "zoom": 2, "centerX": 0, "centerY": 0, "iteration": 200 },
+    { "name": "Celtic · whole set", "formula": "celtic", "zoom": 1.1, "centerX": -0.74, "centerY": 0, "iteration": 200 },
+    { "name": "Buffalo · whole set", "formula": "buffalo", "zoom": 1.57, "centerX": -0.7667, "centerY": 0.6402, "iteration": 200 }
 ]
 
 const localData = JSON.parse(localStorage.getItem('locations'));

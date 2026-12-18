@@ -4,18 +4,29 @@ Read this before starting any task. Log every change here (see the rules in [CLA
 
 ## Current status
 
-- GPU rendering with WebGL2 (no p5, no CPU worker), smooth colouring, 7 formulas, 7 palettes, gallery of presets, save to `localStorage`.
-- Phase 0, Phase 1 (GPU renderer) and Phase 2 (perturbation deep zoom to 1e31) are committed on `main` (not pushed). Phase 4 (main part) is done in the working tree, not committed.
-- Owner decisions (2026-12-18): deep zoom target is ~1e30 (Phase 2); Phase 3 (deeper) is not needed for now. Smoother animations and controls for trackpad, keyboard and phone are required (Phase 4 in CLAUDE.md).
+- GPU rendering with WebGL2 (no libraries), smooth colouring, 11 formulas, 8 palettes (Space with stars is the default), gallery of presets, save to `localStorage`.
+- Phases 0, 1, 2 and the main part of 4 are on `main` and pushed (last push: pause/resume, 2026-12-18). The 2026-12-19 work below (name fade, 4 formulas, Save image, Auto explore) is in the working tree, not committed.
+- Owner decisions (2026-12-18): deep zoom target is ~1e30; Phase 3 (deeper) not needed for now; keep the axes and zoom definition; Animation slider stays logarithmic.
 
 ## Next up
 
-- Owner to try Phase 4 on a real mouse, trackpad and phone; commit when happy.
-- Rest of Phase 4: auto-zoom with recording, palette editor.
+- Owner to try Save image and Auto explore in their own browser; commit when happy.
+- Possible: better gallery spots for Power 5, Celtic and Buffalo (only overviews so far); palette editor; recording an auto explore as video.
 
 ## Change log
 
 Newest first. Format: date – what and why – files – open points.
+
+### 2026-12-19 – Name fade, 4 new formulas, Save image (poster), Auto explore
+- **Spot names fade once you are past the spot** (owner asked): full strength up to 2× deeper than the spot, then fading slowly until gone at 100× deeper (`NAME_FADE_FROM`, `NAME_RANGE`). Checked on "Circles": alpha 255 at ×1 and ×2, 194 at ×10, 117 at ×30, hidden at ×90.
+- **New formulas** (owner asked for more): Power 4 (z⁴ + c), Power 5 (z⁵ + c), Celtic (|Re z²| + i Im z² + c), Buffalo (|Re z²| − i|2ab| + c). In all three places (`FSTEP_F32`, `dstep` df64, `formulas.js`); smoothing uses the formula's degree (`FORMULA_DEGREE`). Power 4 also has perturbation (fast and precise shader branches + BigInt orbit in the worker), so it goes to 1e31; Power 5, Celtic and Buffalo use df64 (to ~1e12, cap 1.2e14). Gallery: an overview spot for each new formula and "Power 4 · Valley".
+  - Checked Power 4 perturbation against exact BigInt at 2.4e6 (37 of 40 random pixels within one iteration; plain doubles only 31 of 40 there: the spot is chaotic dust) and at 1.6e21 (identical counts).
+- **Colour fix for flat views:** deep in empty space all counts can lie within 1/256 of an iteration; the histogram mapping stretched the storage steps into hard-edged coloured blocks (seen at Power 4, 1.6e21). The colour stops now span at least `MIN_SPREAD` = 2 iterations (blended, so normal views are unchanged). Such a view now looks like even sky.
+- **Save image** replaces Snapshot (button "Save image", key `P`). A dialog with size (Screen, Full HD, QHD, 4K, 8K, Square 4096, Custom up to 16384 px a side / 120 MP), shape (landscape/portrait), smoothing (1–4 × 1–4 samples per pixel), detail (×1/×2/×4 iterations), PNG or JPEG; shows the size and an estimated time; settings are remembered. Renders off-screen in tiles of up to 1024² (`posterTarget`, `posterJob`, `ensureReference`, `posterRows`, `posterColour` in renderer.js; the compute body moved into `_runCompute` so screen and poster share it), in GPU chunks sized like the still-frame budget so the page stays responsive; the screen's colour mapping, palette and stars (scaled to the image) are used, so the image looks like the screen, larger. The image always contains everything visible on screen; a different shape adds more around it. Cancel or Esc stops it; shortcuts are blocked while the dialog is open.
+  - Checked: 2160×3840 with 2×2 smoothing at zoom 0.8 in 0.8 s; 1920×1080 at 2.5e13 (perturbation) in 2.2 s and it matches the screen; no tile seams (column/row differences at tile edges the same as elsewhere); Esc during an 8K 4×4 render cancels cleanly (no file, GPU targets freed); size limits disable the button.
+- **Auto explore** (button in the panel, key `E`): waits until the view is sharp, looks for ~2.5 s, then flies slowly (0.35 × the Animation slider) to one of the most detailed points near the middle (a random pixel among the top 2 % of escape counts) 8–48× deeper. It backs out when the view is mostly inside the set or flat empty space, and starts over from home near the formula's depth limit or after 60 hops. The Pause bar shows "✦ Exploring"; Space pauses, Esc / drag / wheel stops. Checked: from home to 3.8e8 in 40 s with sensible picks; Space, Esc, drag and E behave.
+- Files: `renderer.js`, `app.js`, `formulas.js`, `orbit-worker.js`, `julia.js`, `data.js`, `index.html`, `style.css`, `CLAUDE.md`, `progress.md`. Cache version now 26.
+- Not checked: Save image and Auto explore on a phone and in the owner's browser; very large images (8K × 4×4) all the way to the file in other browsers (some limit canvas size); Celtic/Buffalo deep zooms beyond a glance.
 
 ### 2026-12-18 – Pause / resume for fly-to
 - Owner asked for pause and resume. A small bar at the bottom centre (Pause/Resume + Stop) appears while a fly-to runs; Space pauses/resumes, Esc stops. Pausing freezes the fly-to, eased zoom and click glide; the frame loop then goes idle, so the paused view renders at full resolution and the GPU rests. Dragging, wheel or keyboard zoom cancel the paused flight. Toasts move above the bar while it shows; on phones the bar sits above the Explorer and zoom buttons.

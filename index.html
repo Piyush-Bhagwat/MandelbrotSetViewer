@@ -5,11 +5,72 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no, viewport-fit=cover">
   <title>Mandelbrot Explorer</title>
   <meta name="theme-color" content="#000000">
-  <link rel="stylesheet" type="text/css" href="style.css?v=20" />
+  <link rel="stylesheet" type="text/css" href="style.css?v=26" />
   <meta charset="utf-8" />
 </head>
 
 <body>
+  <div id="posterModal" class="modal" onclick="if (event.target === this) closePoster()">
+    <div class="modal-content poster">
+      <div class="modal-header">
+        <h3>Save image</h3>
+        <button class="close-btn" onclick="closePoster()" aria-label="Close">×</button>
+      </div>
+      <form class="poster-form" onsubmit="event.preventDefault(); renderPoster()" oninput="updatePosterForm()" onchange="updatePosterForm()">
+        <label for="posterSize">Size</label>
+        <select id="posterSize">
+          <option value="screen">Screen</option>
+          <option value="hd">Full HD · 1920 × 1080</option>
+          <option value="qhd">QHD · 2560 × 1440</option>
+          <option value="uhd">4K · 3840 × 2160</option>
+          <option value="8k">8K · 7680 × 4320</option>
+          <option value="square">Square · 4096 × 4096</option>
+          <option value="custom">Custom…</option>
+        </select>
+        <label for="posterOrient" id="posterOrientLabel">Shape</label>
+        <div id="posterOrientRow">
+          <select id="posterOrient">
+            <option value="landscape">Landscape</option>
+            <option value="portrait">Portrait (phone wallpaper)</option>
+          </select>
+        </div>
+        <label>Pixels</label>
+        <div id="posterCustom" class="poster-wh" hidden>
+          <input id="posterW" type="number" min="16" max="16384" step="1" aria-label="Width"> ×
+          <input id="posterH" type="number" min="16" max="16384" step="1" aria-label="Height">
+        </div>
+        <label for="posterAA">Smoothing</label>
+        <select id="posterAA">
+          <option value="1">Off (fastest)</option>
+          <option value="2">2 × 2 samples</option>
+          <option value="3">3 × 3 samples</option>
+          <option value="4">4 × 4 samples (best)</option>
+        </select>
+        <label for="posterDetail">Detail</label>
+        <select id="posterDetail">
+          <option value="1">Same as on screen</option>
+          <option value="2">× 2 iterations</option>
+          <option value="4">× 4 iterations</option>
+        </select>
+        <label for="posterFormat">Format</label>
+        <select id="posterFormat">
+          <option value="png">PNG (exact)</option>
+          <option value="jpeg">JPEG (smaller file)</option>
+        </select>
+        <p class="poster-info" id="posterInfo"></p>
+        <p class="hint poster-note">Same colours and stars as on screen. Everything you see is in the picture; a different shape adds more around it.</p>
+        <div class="poster-progress" id="posterProgress">
+          <div class="poster-track"><div class="poster-bar" id="posterBar"></div></div>
+          <span id="posterLabel"></span>
+        </div>
+        <div class="btn-row two poster-buttons">
+          <button type="button" class="btn" onclick="closePoster()">Cancel</button>
+          <button type="submit" class="btn go" id="posterGo">Render &amp; save</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
   <div id="infoModal" class="modal">
     <div class="modal-content">
 
@@ -75,6 +136,7 @@
   <div id="fatal"></div>
   <div id="progress"></div>
   <div id="flightBar" class="flight-bar" role="group" aria-label="Fly-to">
+    <span id="flightLabel" class="flight-label" hidden>✦ Exploring</span>
     <button id="pauseBtn" onclick="togglePause()" title="Pause the fly-to (Space)">❚❚ Pause</button>
     <button onclick="stopAnimations()" title="Stop here (Esc)">■ Stop</button>
   </div>
@@ -126,6 +188,10 @@
               <option value="tricorn">Tricorn</option>
               <option value="omlet">Omlet</option>
               <option value="power3">Power 3</option>
+              <option value="power4">Power 4</option>
+              <option value="power5">Power 5</option>
+              <option value="celtic">Celtic</option>
+              <option value="buffalo">Buffalo</option>
               <option value="perpendicular">Perpendicular</option>
               <option value="linear">Linear Term</option>
             </select>
@@ -175,9 +241,10 @@
           </div>
           <div class="btn-row">
             <button class="btn" id="save" onclick="saveLocation()">Save spot</button>
-            <button class="btn" onclick="takeSnap()">Snapshot</button>
+            <button class="btn" onclick="takeSnap()" title="Save a big image (P)">Save image</button>
             <button class="btn" onclick="muteAudio()" id="muteBtn">Music</button>
           </div>
+          <button class="btn explore-btn" id="exploreBtn" onclick="toggleExplore()" title="Fly slowly from one interesting place to the next (E)">✦ Auto explore</button>
         </div>
 
         <details class="section help" id="gotoBox" ontoggle="if (this.open) fillGoto()">
@@ -219,7 +286,8 @@
             <div class="help-row"><span>Faster</span><span class="hint">hold <kbd>⇧</kbd></span></div>
             <div class="help-row"><span>Zoom out · stop</span><span class="hint"><kbd>R</kbd> · <kbd>Esc</kbd></span></div>
             <div class="help-row"><span>Pause / resume a fly-to</span><span class="hint"><kbd>Space</kbd></span></div>
-            <div class="help-row"><span>Panel · full screen · snapshot</span><span class="hint"><kbd>H</kbd> <kbd>F</kbd> <kbd>P</kbd></span></div>
+            <div class="help-row"><span>Auto explore</span><span class="hint"><kbd>E</kbd></span></div>
+            <div class="help-row"><span>Panel · full screen · save image</span><span class="hint"><kbd>H</kbd> <kbd>F</kbd> <kbd>P</kbd></span></div>
             <div class="help-row"><span>Julia preview · clear orbit</span><span class="hint"><kbd>J</kbd> <kbd>C</kbd></span></div>
             <div class="help-row"><span>Spot names (click one to fly there)</span><span class="hint"><kbd>N</kbd></span></div>
           </div>
@@ -261,14 +329,14 @@
 
   <audio id="stay" src="./STAY.mp3" loop></audio>
 
-  <script src="formulas.js?v=20"></script>
-  <script src="palettes.js?v=20"></script>
-  <script src="data.js?v=20"></script>
-  <script src="controls.js?v=20"></script>
-  <script src="bigfixed.js?v=20"></script>
-  <script src="renderer.js?v=20"></script>
-  <script src="julia.js?v=20"></script>
-  <script src="app.js?v=20"></script>
+  <script src="formulas.js?v=26"></script>
+  <script src="palettes.js?v=26"></script>
+  <script src="data.js?v=26"></script>
+  <script src="controls.js?v=26"></script>
+  <script src="bigfixed.js?v=26"></script>
+  <script src="renderer.js?v=26"></script>
+  <script src="julia.js?v=26"></script>
+  <script src="app.js?v=26"></script>
 </body>
 
 </html>

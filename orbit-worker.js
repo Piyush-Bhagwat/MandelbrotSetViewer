@@ -39,6 +39,10 @@ self.onmessage = e => {
       } else if (formula === 'power3') {
         na = ((a * (aa - 3n * bb)) >> P) + ca;
         nb = ((b * (3n * aa - bb)) >> P) + cb;
+      } else if (formula === 'power4') {
+        const ra = aa - bb, rb = 2n * ab;               // z^2, then square again
+        na = ((ra * ra - rb * rb) >> P) + ca;
+        nb = ((2n * ra * rb) >> P) + cb;
       } else {
         na = aa - bb + ca;
         nb = 2n * ab + cb;

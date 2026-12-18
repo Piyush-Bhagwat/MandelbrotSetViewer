@@ -258,8 +258,16 @@ canvas {
   background: rgba(255, 255, 255, 0.18);
 }
 
-.flight-bar button:first-child {
+.flight-bar #pauseBtn {
   min-width: 96px;
+}
+
+.flight-label {
+  align-self: center;
+  padding: 0 8px 0 10px;
+  font-size: 12.5px;
+  color: var(--muted);
+  white-space: nowrap;
 }
 
 /* a toast during a fly-to goes above the bar */
@@ -926,6 +934,108 @@ kbd {
   opacity: 0.7;
   text-align: center;
   font-style: italic;
+}
+
+/* ── save image (poster) modal ────────────────────────────────────────────── */
+.poster-form {
+  display: grid;
+  grid-template-columns: 90px 1fr;
+  align-items: center;
+  gap: 8px 10px;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+
+.poster-form select {
+  width: 100%;
+}
+
+.poster-wh {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.poster-wh input {
+  width: 100%;
+  min-width: 0;
+  background: rgba(255, 255, 255, 0.06);
+  border: 0.5px solid var(--line-strong);
+  border-radius: 7px;
+  padding: 6px 8px;
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--text);
+}
+
+.poster-form [hidden] {
+  display: none !important;
+}
+
+/* the "Pixels" label only shows with the custom fields */
+.poster-form label:has(+ .poster-wh[hidden]),
+.poster-form label:has(+ #posterOrientRow[hidden]) {
+  display: none;
+}
+
+.poster-info,
+.poster-note,
+.poster-progress,
+.poster-buttons {
+  grid-column: 1 / -1;
+}
+
+.poster-info {
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--text);
+  margin-top: 4px;
+}
+
+.poster-info.bad {
+  color: #ff8c9b;
+}
+
+.poster-note {
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+
+.poster-progress {
+  display: none;
+  align-items: center;
+  gap: 10px;
+  font-size: 12px;
+}
+
+.poster-progress.show {
+  display: flex;
+}
+
+.poster-track {
+  flex: 1;
+  height: 4px;
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.1);
+  overflow: hidden;
+}
+
+.poster-bar {
+  height: 100%;
+  background: var(--accent);
+  transform-origin: left;
+  transform: scaleX(0);
+}
+
+.explore-btn {
+  width: 100%;
+  margin-top: 6px;
+}
+
+.explore-btn.on {
+  background: var(--accent-soft);
+  border-color: rgba(143, 134, 255, 0.5);
+  color: #fff;
 }
 
 /* ── phones: the panel becomes a bottom sheet ─────────────────────────────── */

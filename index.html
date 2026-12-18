@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no, viewport-fit=cover">
   <title>Mandelbrot Explorer</title>
   <meta name="theme-color" content="#000000">
-  <link rel="stylesheet" type="text/css" href="style.css?v=12" />
+  <link rel="stylesheet" type="text/css" href="style.css?v=17" />
   <meta charset="utf-8" />
 </head>
 
@@ -136,11 +136,16 @@
               <option value="lava">Lava</option>
               <option value="synthwave">Synthwave</option>
               <option value="forest">Forest</option>
+              <option value="space">Space ✦</option>
             </select>
           </div>
           <label class="toggle-row" for="juliaToggle">
             <span>Julia preview <kbd>J</kbd></span>
             <input type="checkbox" id="juliaToggle" class="switch" onchange="toggleJulia(this.checked)">
+          </label>
+          <label class="toggle-row" for="namesToggle">
+            <span>Names of spots <kbd>N</kbd></span>
+            <input type="checkbox" id="namesToggle" class="switch" onchange="toggleNames(this.checked)">
           </label>
           <div class="slider-row">
             <label for="brightness">Brightness</label>
@@ -150,6 +155,11 @@
             <label for="detail">Detail <span id="detail-val" class="hint">×1.0</span></label>
             <input type="range" id="detail" min="-1" max="3" step="0.05" value="0" oninput="setDetail(this.value)"
               title="More iterations: sharper near the set, slower">
+          </div>
+          <div class="slider-row">
+            <label for="animSpeed">Animation <span id="anim-val" class="hint">×1.0</span></label>
+            <input type="range" id="animSpeed" min="-2" max="0" step="0.01" value="0" oninput="setAnimSpeed(this.value)"
+              title="Slow down fly-to, eased zoom and click-to-centre (×0.01 – ×1)">
           </div>
         </div>
 
@@ -206,6 +216,7 @@
             <div class="help-row"><span>Zoom out · stop</span><span class="hint"><kbd>R</kbd> · <kbd>Esc</kbd></span></div>
             <div class="help-row"><span>Panel · full screen · snapshot</span><span class="hint"><kbd>H</kbd> <kbd>F</kbd> <kbd>P</kbd></span></div>
             <div class="help-row"><span>Julia preview · clear orbit</span><span class="hint"><kbd>J</kbd> <kbd>C</kbd></span></div>
+            <div class="help-row"><span>Spot names (click one to fly there)</span><span class="hint"><kbd>N</kbd></span></div>
           </div>
           <div class="help-group">
             <div class="help-title">Touch</div>
@@ -245,14 +256,14 @@
 
   <audio id="stay" src="./STAY.mp3" loop></audio>
 
-  <script src="formulas.js?v=12"></script>
-  <script src="palettes.js?v=12"></script>
-  <script src="data.js?v=12"></script>
-  <script src="controls.js?v=12"></script>
-  <script src="bigfixed.js?v=12"></script>
-  <script src="renderer.js?v=12"></script>
-  <script src="julia.js?v=12"></script>
-  <script src="app.js?v=12"></script>
+  <script src="formulas.js?v=17"></script>
+  <script src="palettes.js?v=17"></script>
+  <script src="data.js?v=17"></script>
+  <script src="controls.js?v=17"></script>
+  <script src="bigfixed.js?v=17"></script>
+  <script src="renderer.js?v=17"></script>
+  <script src="julia.js?v=17"></script>
+  <script src="app.js?v=17"></script>
 </body>
 
 </html>

@@ -7,7 +7,7 @@
 // ─── State ───────────────────────────────────────────────────────────────────
 // Centre is BigInt fixed point (bigfixed.js) so deep zooms keep every digit; zoom is a double.
 const view = { cx: fx(-0.5), cy: 0n, zoom: 1 };
-let currentColor = 'original';
+let currentColor = 'space';      // default colour mode
 
 // Multiplier on the automatic iteration count. 1 = automatic.
 // A preset whose saved `iteration` is higher than automatic raises it (never lowers it).
@@ -33,6 +33,12 @@ let orbitEscaped = false;
 let julia = null;               // JuliaPreview (julia.js); its GPU context exists only while on
 let mouseInside = false;        // a mouse is hovering the fractal (else the Julia c is the centre)
 let lastJuliaText = '';
+
+let showNames = localStorage.getItem('names') !== '0'; // names of gallery/saved spots on screen
+let labelBoxes = [];            // where names were drawn this frame: {x0, y0, x1, y1, loc}
+const locPoints = new WeakMap(); // location -> {cx, cy} as BigInt (parsed once)
+
+let ANIM_SPEED = Math.min(1, Math.max(0.01, +localStorage.getItem('animSpeed') || 1)); // 0.01–1: slows fly-to, eased zoom, glides
 
 let panAnim = null;             // click-to-centre: {cx, cy} target centre (BigInt), eased
 let lastClick = null;           // {cx, cy, t}: the last click/tap target, for double-click/tap
@@ -148,7 +154,7 @@ function makeFlight(from, to) {
     f.S = (f.r1 - f.r0) / RHO;
   }
   // Duration grows with the path length (constant perceived speed), within limits.
-  f.duration = Math.min(9000, Math.max(700, 500 + f.S * 230));
+  f.duration = Math.min(9000, Math.max(700, 500 + f.S * 230)) / ANIM_SPEED;
   return f;
 }
 
@@ -207,12 +213,18 @@ function init() {
     showFatal('Sorry, this browser or device can\'t run the GPU renderer: ' + e.message);
     return;
   }
+  renderer.dpr = DPR;
   renderer.setPalette(PALETTES[currentColor]);
+  renderer.stars = STARRY.has(currentColor);
+  document.getElementById('colorSelect').value = currentColor; // browsers may restore an old choice
   renderer.onChange = requestFrame;
+  document.getElementById('namesToggle').checked = showNames;
   const b = localStorage.getItem('brightness');
   if (b !== null) renderer.brightness = +b;
   document.getElementById('brightness').value = renderer.brightness;
   document.getElementById('scrollMode').value = scrollMode;
+  document.getElementById('animSpeed').value = Math.log10(ANIM_SPEED);
+  setAnimSpeed(Math.log10(ANIM_SPEED));
   readHash(false);
   setTimeout(() => renderer.warmUp(currentFormula), 500);
   julia = new JuliaPreview(document.getElementById('julia'));
@@ -370,7 +382,7 @@ function updateMotion(k, dt) {
 
   // ── Smooth zoom (wheel, double-click/tap, buttons) ──
   if (zoomAnim) {
-    const step = zoomAnim.left * (1 - Math.exp(-dt / 80));
+    const step = zoomAnim.left * (1 - Math.exp(-dt * ANIM_SPEED / 80));
     zoomAnim.left -= step;
     zoomAt(zoomAnim.x, zoomAnim.y, Math.exp(step));
     if (Math.abs(zoomAnim.left) < 0.002) {
@@ -381,7 +393,7 @@ function updateMotion(k, dt) {
 
   // ── Click-to-centre: glide the centre to the clicked point ──
   if (panAnim) {
-    const a = 1 - Math.exp(-dt / 110);
+    const a = 1 - Math.exp(-dt * ANIM_SPEED / 110);
     const dx = fxNum(panAnim.cx - view.cx), dy = fxNum(panAnim.cy - view.cy);
     if (Math.hypot(dx, dy) < 0.25 * s) {
       view.cx = panAnim.cx; view.cy = panAnim.cy;
@@ -404,6 +416,7 @@ function drawOverlay() {
   octx.clearRect(0, 0, overlay.width, overlay.height);
   octx.setTransform(DPR, 0, 0, DPR, 0, 0);
 
+  drawNames();
   if (showOrbit && orbitPoints.length) drawOrbit();
 
   // Julia preview on a touch screen (no hover): it shows the point at the centre, mark it.
@@ -431,6 +444,89 @@ function drawOverlay() {
     octx.lineTo(mouse.x, mouse.y);
     octx.stroke();
   }
+}
+
+// ─── Names of gallery and saved spots ────────────────────────────────────────
+// A spot's name is drawn at its exact coordinate while it is on screen and the zoom is
+// between NAME_RANGE[0] decades shallower and NAME_RANGE[1] decades deeper than the spot's
+// own zoom (faded over the last half decade). Where names would overlap, the spot whose zoom
+// is closest to the current one wins. Clicking a name flies to the spot.
+const NAME_RANGE = [4, 3];      // 10,000× shallower .. 1,000× deeper
+const NAME_FONT = `600 12px ${getComputedStyle(document.documentElement).getPropertyValue('--font') || 'sans-serif'}`;
+
+function locPoint(loc) {
+  let p = locPoints.get(loc);
+  if (!p) { p = { cx: fxParse(loc.centerX), cy: fxParse(loc.centerY) }; locPoints.set(loc, p); }
+  return p;
+}
+
+function drawNames() {
+  labelBoxes = [];
+  if (!showNames) return;
+  const s = scale(), W = cssW(), H = cssH();
+  const shown = [];
+  for (const loc of locations) {
+    if ((loc.formula && loc.formula !== currentFormula) || !(loc.zoom > 0)) continue;
+    const r = Math.log10(view.zoom / loc.zoom);
+    if (r < -NAME_RANGE[0] || r > NAME_RANGE[1]) continue;
+    const p = locPoint(loc);
+    const x = W / 2 + fxNum(p.cx - view.cx) / s, y = H / 2 + fxNum(p.cy - view.cy) / s;
+    if (x < -10 || y < -10 || x > W + 10 || y > H + 10) continue;
+    shown.push({ loc, x, y, pri: Math.abs(r), alpha: Math.min(1, (r + NAME_RANGE[0]) / 0.5, (NAME_RANGE[1] - r) / 0.5) });
+  }
+  if (!shown.length) return;
+  shown.sort((a, b) => a.pri - b.pri);
+  octx.save();
+  octx.font = NAME_FONT;
+  octx.textBaseline = 'middle';
+  for (const n of shown) {
+    if (labelBoxes.length >= 12) break;
+    const tw = octx.measureText(n.loc.name).width;
+    const w = tw + 16, h = 20;
+    let x0 = n.x + 8;
+    if (x0 + w > W - 4) x0 = n.x - 8 - w;            // no room on the right: put it on the left
+    const y0 = Math.min(Math.max(n.y - 24, 4), H - h - 4);
+    const box = { x0: Math.min(x0, n.x - 5), y0: Math.min(y0, n.y - 5), x1: Math.max(x0 + w, n.x + 5), y1: Math.max(y0 + h, n.y + 5), loc: n.loc };
+    if (labelBoxes.some(b => box.x0 < b.x1 + 4 && box.x1 > b.x0 - 4 && box.y0 < b.y1 + 4 && box.y1 > b.y0 - 4)) continue;
+    labelBoxes.push(box);
+    octx.globalAlpha = n.alpha;
+    // leader from the point to the name
+    octx.strokeStyle = 'rgba(255,255,255,0.55)';
+    octx.lineWidth = 1;
+    octx.beginPath();
+    octx.moveTo(n.x, n.y);
+    octx.lineTo(x0 + (x0 > n.x ? 0 : w), y0 + h / 2);
+    octx.stroke();
+    // the point itself
+    octx.fillStyle = '#fff';
+    octx.strokeStyle = 'rgba(0,0,0,0.6)';
+    octx.lineWidth = 1.5;
+    octx.beginPath();
+    octx.arc(n.x, n.y, 3.5, 0, Math.PI * 2);
+    octx.fill();
+    octx.stroke();
+    // name tag
+    octx.fillStyle = 'rgba(12,14,28,0.72)';
+    octx.strokeStyle = 'rgba(255,255,255,0.22)';
+    octx.beginPath();
+    octx.roundRect(x0, y0, w, h, 10);
+    octx.fill();
+    octx.stroke();
+    octx.fillStyle = '#fff';
+    octx.fillText(n.loc.name, x0 + 8, y0 + h / 2 + 0.5);
+  }
+  octx.restore();
+}
+
+function nameAt(x, y) {
+  return labelBoxes.find(b => x >= b.x0 - 3 && x <= b.x1 + 3 && y >= b.y0 - 3 && y <= b.y1 + 3);
+}
+
+function toggleNames(on) {
+  showNames = typeof on === 'boolean' ? on : !showNames;
+  localStorage.setItem('names', showNames ? '1' : '0');
+  document.getElementById('namesToggle').checked = showNames;
+  requestFrame();
 }
 
 // Orbit of the Shift+clicked point: a line fading from bright (start) to dim (late steps),
@@ -477,14 +573,21 @@ function drawOrbit() {
   octx.restore();
 }
 
+// Panel numbers. Written only when they change, and not at all while a dropdown is open:
+// some browsers close an open <select> popup when the panel around it is re-laid out.
+function setText(el, text) {
+  if (el.textContent !== text) el.textContent = text;
+}
+
 function updateStats(maxIter) {
-  divZoom.textContent = view.zoom.toExponential(3);
+  if (document.activeElement && document.activeElement.tagName === 'SELECT') return;
+  setText(divZoom, view.zoom.toExponential(3));
   if (document.activeElement !== detailInput) detailInput.value = Math.log2(ITER_FACTOR).toFixed(2);
-  detailLabel.textContent = '×' + ITER_FACTOR.toFixed(ITER_FACTOR < 10 ? 1 : 0);
-  divIter.textContent = maxIter;
-  if (lastRenderMs !== null) divRender.textContent = lastRenderMs.toFixed(1) + ' ms';
+  setText(detailLabel, '×' + ITER_FACTOR.toFixed(ITER_FACTOR < 10 ? 1 : 0));
+  setText(divIter, String(maxIter));
+  if (lastRenderMs !== null) setText(divRender, lastRenderMs.toFixed(1) + ' ms');
   const digits = Math.min(fxDigitsFor(view.zoom) - 4, 40);
-  divPos.textContent = `${fxToString(view.cx, digits)}, ${fxToString(view.cy, digits)}`;
+  setText(divPos, `${fxToString(view.cx, digits)}, ${fxToString(view.cy, digits)}`);
 }
 
 // Thin bar at the top while a full-resolution frame takes a while (deep zooms).
@@ -504,6 +607,7 @@ function hashFor() {
 }
 
 function writeHash() {
+  if (document.activeElement && document.activeElement.tagName === 'SELECT') return; // see updateStats
   const h = hashFor();
   if (h === lastHash) return;
   lastHash = h;
@@ -540,8 +644,8 @@ window.addEventListener('hashchange', () => readHash(true));
 // at its start, so the point under the fingers stays under the fingers.
 const pointers = new Map();     // pointerId -> {x, y}
 let clickCandidate = null;      // {id, x, y, t} of a press that may become a click
-let lastTouchZoom = 0;
-let lastClickScreen = null;     // {x, y, t} of the last click, to recognise a double-click          // time of the last double-tap zoom (browsers may add a dblclick)
+let lastTouchZoom = 0;          // time of the last double-tap zoom (browsers may add a dblclick)
+let lastClickScreen = null;     // {x, y, t} of the last click, to recognise a double-click
 let gesture = null;             // anchor of the current gesture
 let dragSamples = [];           // recent {t, x, y} of a one-pointer drag, for the fling
 
@@ -632,6 +736,14 @@ function endPointer(e) {
       performance.now() - cc.t < 350) {
     pointers.delete(e.pointerId);
     anchorGesture();
+    // A click on a spot's name flies there.
+    const hit = nameAt(cc.x, cc.y);
+    if (hit) {
+      if ([...gallery.options].some(o => o.value === hit.loc.name)) gallery.value = hit.loc.name;
+      lastClickScreen = null;
+      setActualLocation(hit.loc);
+      return;
+    }
     // The second click of a double-click keeps the first click's point (the view has
     // already moved under the cursor); the dblclick event then zooms.
     const t = performance.now();
@@ -667,6 +779,8 @@ window.addEventListener('pointermove', e => {
   mouse.x = p.x; mouse.y = p.y;
   if (joystickOrigin) requestFrame();
   if (julia && julia.enabled) updateJulia();
+  const overName = !pointers.size && !!nameAt(p.x, p.y);
+  if (overName !== (canvas.style.cursor === 'pointer')) canvas.style.cursor = overName ? 'pointer' : '';
 });
 canvas.addEventListener('pointerenter', e => {
   if (e.pointerType !== 'mouse') return;
@@ -734,6 +848,7 @@ window.addEventListener('keydown', e => {
     if (key === 'h') toggleNav();
     if (key === 'f') toggleFullscreen();
     if (key === 'j') toggleJulia();
+    if (key === 'n') toggleNames();
     if (key === 'c') clearOrbit();
     if (key === 'escape') { stopFlight(); zoomAnim = null; panAnim = null; if (showOrbit) clearOrbit(); }
     if (['KeyW', 'KeyS', 'Equal', 'Minus', 'NumpadAdd', 'NumpadSubtract'].includes(e.code)) {
@@ -830,6 +945,7 @@ function setFormula(name) {
 function setPalette(name) {
   currentColor = name;
   renderer.setPalette(PALETTES[name] || PALETTES.original);
+  renderer.stars = STARRY.has(name);
   requestFrame();
 }
 
@@ -873,6 +989,13 @@ function setBrightness(v) {
 }
 
 // Detail slider: log2 of the iteration multiplier (-1 .. 3 = ×0.5 .. ×8).
+// Animation speed slider: log scale, v = log10(speed) in -2..0.
+function setAnimSpeed(v) {
+  ANIM_SPEED = Math.pow(10, +v);
+  localStorage.setItem('animSpeed', ANIM_SPEED);
+  document.getElementById('anim-val').textContent = '×' + (ANIM_SPEED < 0.1 ? ANIM_SPEED.toFixed(2) : ANIM_SPEED.toFixed(ANIM_SPEED < 1 ? 2 : 1));
+}
+
 function setDetail(v) {
   ITER_FACTOR = Math.pow(2, +v);
   requestFrame();

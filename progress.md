@@ -11,12 +11,38 @@ Read this before starting any task. Log every change here (see the rules in [CLA
 ## Next up
 
 - Owner to try Phase 4 on a real mouse, trackpad and phone; commit when happy.
-- Discuss with the owner: flip the imaginary axis to point up (like other viewers) and the zoom definition. Owner: don't change axes for now.
 - Rest of Phase 4: auto-zoom with recording, palette editor.
 
 ## Change log
 
 Newest first. Format: date – what and why – files – open points.
+
+### 2026-12-18 – New preset: FurthestWormhole
+- Owner's spot added to the built-in gallery (`data.js`, after the Mandelbrot "Wormhole", which it is inside): zoom 1e31 (the maximum), 5,470 iterations, centre kept as 40-digit strings so no precision is lost.
+- Files: `data.js`, `index.html` (cache version), `progress.md`.
+
+### 2026-12-18 – Gallery dropdown fix, animation speed slider, name range back
+- **Bug: the Gallery dropdown closed right after opening** (owner's browser; could not reproduce in the built-in browser). Likely cause: the panel was re-laid out under the open popup. The stats were rewritten every frame while rendering or moving, and the position box changed height (1–4 lines) with zoom, moving the controls below it. Fixes: stats are written only when their text changes and not at all while a dropdown has focus (`setText`, `updateStats`); the URL hash also waits; the position box has a fixed 3-line height; panel selects blur after a choice (also lets keyboard shortcuts work again at once). Checked: Gallery doesn't move between zoom 1 and 1e28; zero panel changes while a dropdown is focused or idle; dropdown opens and stays open.
+- **Animation speed slider** (owner asked, ×0.01–×1, log scale, saved): slows fly-to (duration ÷ speed), eased zoom and click-to-centre glide. Checked: home → Elephant 1.5 s at ×1, 15.4 s at ×0.1.
+- **Spot names limited by zoom again** (owner changed their mind), wider than before: 10,000× shallower to 1,000× deeper (was 1,000× / 100×), faded at the ends. Home view now names 4 spots instead of 11.
+- Not checked: the dropdown fix in the owner's own browser.
+- Files: `app.js`, `controls.js`, `index.html`, `style.css`, `CLAUDE.md`, `progress.md`.
+
+### 2026-12-18 – Space is the default colour mode
+- Owner asked: the app now starts in the Space palette (with stars). The select is set from `currentColor` on start, so a browser restoring an old form value can't disagree with what is drawn.
+- Files: `app.js`, `index.html` (cache version), `CLAUDE.md`, `progress.md`.
+
+### 2026-12-18 – Spot names at any zoom
+- Owner asked: names of spots show whenever the spot is on screen, at any zoom (was: only within 1000× shallower / 100× deeper, faded). Overlap rule unchanged (closest zoom wins, max 12).
+- Files: `app.js`, `index.html` (cache version), `CLAUDE.md`, `progress.md`.
+
+### 2026-12-18 – Space colour mode with stars, names of spots on screen
+- **Space palette** (owner asked: stars in the empty areas): night-sky colours plus stars drawn in the display shader inside the set and in flat dark regions (low palette position). Stars are pinned to the complex plane in 4 layers of power-of-two cells that fade in/out with zoom, positioned from the BigInt centre so they hold at any depth (checked: 40 px pan at 1e25 → identical pixels shifted 40 px). Static, so no GPU cost while idle; fly-to fps unchanged (58 vs 57).
+- **Names of spots on screen** (owner asked): gallery presets and saved spots of the current formula show their name at their exact coordinate when on screen and the zoom is within 1000× shallower / 100× deeper (faded at the ends, overlaps dropped, max 12). Click a name to fly there (also selects it in the gallery; pointer cursor on hover). Switch in the panel or `N`, remembered. A newly saved spot shows its name at once.
+- **Axes and zoom: kept as they are** (owner's decision after the discussion; see CLAUDE.md roadmap).
+- Checked in the browser: stars in the Space palette at zoom 1, 5e11 and 1e25; names at zoom 1 and 5e11; click on "Elephant" flies there; no console errors.
+- Not checked: phone layout of the names, real mouse feel.
+- Files: `renderer.js`, `palettes.js`, `app.js`, `controls.js`, `index.html`, `CLAUDE.md`, `progress.md`.
 
 ### 2026-12-18 – Julia preview, orbit clean-up, click-to-centre
 - **Live Julia preview** (owner asked; was on the Phase 4 list): new `julia.js`. Shows the Julia set of the current formula for c under the mouse, or the screen centre (marked with a crosshair) when no mouse hovers (touch). Switch in the panel or `J`, remembered. Off = no GPU use: the preview's own WebGL2 context is created on enable and released with `WEBGL_lose_context` + canvas removed on disable (checked: context lost, canvas gone). Draws only when c/formula/palette/brightness change. Formulas shared with the main shader through `FSTEP_F32`; palette texels through `paletteTexels` (both moved out of the renderer class/source). Bottom-right box on desktop, small top-left box on phones (hidden while the sheet is open).

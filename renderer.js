@@ -341,12 +341,51 @@ uniform float uStopT[${COLOUR_P.length}]; // ... and the palette position each o
 uniform sampler2D uPalette;
 uniform float uScreenH;
 uniform float uBright;
+// Stars (Space palette): 4 layers of star cells fixed in the complex plane, see starLayers().
+uniform int uStars;
+uniform vec2 uHalf;         // screen centre (device px) = view centre
+uniform float uDpr;
+uniform vec4 uStarA[4];     // (cell x, cell y of the view centre within its cell, cells per device px, weight)
+uniform ivec3 uStarI[4];    // (cell index of the view centre mod 4096 in x, y; layer id)
 out vec4 fragColor;
 
 vec3 insideColour() { return texture(uPalette, vec2(0.5 / 256.0, 0.5)).rgb; }
 
-vec3 colourOf(uint raw) {
-  if (raw == 0u) return insideColour();
+uvec2 pcg2d(uvec2 v) {
+  v = v * 1664525u + 1013904223u;
+  v.x += v.y * 1664525u; v.y += v.x * 1664525u;
+  v = v ^ (v >> 16u);
+  v.x += v.y * 1664525u; v.y += v.x * 1664525u;
+  v = v ^ (v >> 16u);
+  return v;
+}
+
+// At most one star per cell, kept away from the cell edges so it is never cut off.
+vec3 starsAt(vec2 sp) {
+  vec3 sum = vec3(0.0);
+  for (int i = 0; i < 4; i++) {
+    vec4 a = uStarA[i];
+    if (a.w <= 0.0) continue;
+    vec2 g = (sp - uHalf) * a.z + a.xy;
+    vec2 fl = floor(g);
+    ivec2 cell = (ivec2(fl) + uStarI[i].xy) & 4095;
+    uvec2 h = pcg2d(uvec2(cell) + uvec2(uint(uStarI[i].z) * 4099u, uint(uStarI[i].z) * 977u));
+    if (float(h.x & 0xffffu) / 65535.0 > 0.32) continue;            // ~1 cell in 3 has a star
+    vec2 pos = 0.2 + 0.6 * vec2(float((h.x >> 16u) & 0xffu), float(h.y & 0xffu)) / 255.0;
+    float mag = float((h.y >> 8u) & 0xffu) / 255.0;
+    mag = mag * mag * mag;                                           // few bright, many faint
+    float d = length(g - fl - pos) / a.z / uDpr;                     // distance in CSS px
+    float r = 0.55 + 0.75 * mag;
+    float b = exp(-d * d / (r * r)) * (0.25 + 0.75 * mag) * (0.55 + 0.15 * float(i));
+    vec3 tint = mix(vec3(0.70, 0.80, 1.0), vec3(1.0, 0.88, 0.72), float(h.y >> 24u) / 255.0);
+    sum += tint * b * a.w;
+  }
+  return sum;
+}
+
+// rgb + how "empty" the pixel is (1 = inside or a flat dark area, where stars may show).
+vec4 colourOf(uint raw) {
+  if (raw == 0u) return vec4(insideColour(), 1.0);
   float v = float(raw - 1u) / 256.0;
   // Piecewise-linear count -> palette position through the quantile stops.
   float t = uStopT[0] * clamp(v / max(uStopV[0], 1e-3), 0.0, 1.0);
@@ -360,12 +399,13 @@ vec3 colourOf(uint raw) {
   int L = ${COLOUR_P.length - 1};
   if (v > uStopV[L]) t = uStopT[L] + (v - uStopV[L]) / max(uStopV[L] - uStopV[0], 1.0) * (1.0 - uStopT[L]);
   t = clamp(t, 0.0, 1.0);
-  return min(texture(uPalette, vec2((t * 255.0 + 0.5) / 256.0, 0.5)).rgb * uBright, vec3(1.0));
+  vec3 c = min(texture(uPalette, vec2((t * 255.0 + 0.5) / 256.0, 0.5)).rgb * uBright, vec3(1.0));
+  return vec4(c, 1.0 - smoothstep(0.08, 0.22, t));
 }
 
 // Bilinear: colour the 4 nearest texels, then blend (counts can't be filtered directly).
-bool sampleJob(usampler2D tex, vec3 map, ivec2 valid, vec2 sp, out vec3 col) {
-  col = vec3(0.0);
+bool sampleJob(usampler2D tex, vec3 map, ivec2 valid, vec2 sp, out vec4 col) {
+  col = vec4(0.0);
   if (valid.x <= 0 || valid.y <= 0) return false;
   vec2 q = sp * map.x + map.yz;
   if (q.x < 0.0 || q.y < 0.0 || q.x > float(valid.x) || q.y > float(valid.y)) return false;
@@ -375,20 +415,23 @@ bool sampleJob(usampler2D tex, vec3 map, ivec2 valid, vec2 sp, out vec3 col) {
   ivec2 hi = valid - 1;
   ivec2 i0 = clamp(ivec2(fl), ivec2(0), hi);
   ivec2 i1 = clamp(ivec2(fl) + 1, ivec2(0), hi);
-  vec3 c00 = colourOf(texelFetch(tex, ivec2(i0.x, i0.y), 0).r);
-  vec3 c10 = colourOf(texelFetch(tex, ivec2(i1.x, i0.y), 0).r);
-  vec3 c01 = colourOf(texelFetch(tex, ivec2(i0.x, i1.y), 0).r);
-  vec3 c11 = colourOf(texelFetch(tex, ivec2(i1.x, i1.y), 0).r);
+  vec4 c00 = colourOf(texelFetch(tex, ivec2(i0.x, i0.y), 0).r);
+  vec4 c10 = colourOf(texelFetch(tex, ivec2(i1.x, i0.y), 0).r);
+  vec4 c01 = colourOf(texelFetch(tex, ivec2(i0.x, i1.y), 0).r);
+  vec4 c11 = colourOf(texelFetch(tex, ivec2(i1.x, i1.y), 0).r);
   col = mix(mix(c00, c10, f.x), mix(c01, c11, f.x), f.y);
   return true;
 }
 
 void main() {
   vec2 sp = vec2(gl_FragCoord.x, uScreenH - gl_FragCoord.y); // device px from top-left
-  vec3 col;
-  if (sampleJob(uTex1, uMap1, uValid1, sp, col)) { fragColor = vec4(col, 1.0); return; }
-  if (sampleJob(uTex0, uMap0, uValid0, sp, col)) { fragColor = vec4(col, 1.0); return; }
-  fragColor = vec4(insideColour(), 1.0);
+  vec4 col;
+  if (!sampleJob(uTex1, uMap1, uValid1, sp, col) && !sampleJob(uTex0, uMap0, uValid0, sp, col)) {
+    col = vec4(insideColour(), 1.0);
+  }
+  vec3 rgb = col.rgb;
+  if (uStars == 1 && col.a > 0.0) rgb = min(rgb + starsAt(sp) * col.a, vec3(1.0));
+  fragColor = vec4(rgb, 1.0);
 }`;
 
 // Max-reduction over 8x8 blocks: finds the pixel with the highest iteration count
@@ -440,6 +483,7 @@ function paletteTexels(stops) {
 }
 
 class FractalRenderer {
+  // stars: draw stars in empty areas (Space palette); dpr: device px per CSS px (set by app.js)
   constructor(canvas) {
     const gl = canvas.getContext('webgl2', { antialias: false, depth: false, stencil: false, alpha: false });
     if (!gl) throw new Error('WebGL2 is not available in this browser.');
@@ -476,7 +520,7 @@ class FractalRenderer {
     this.improveStreak = 0;  // consecutive "better reference" requests (safety cap)
     this.improveBlocked = false; // the last improvement didn't give a longer orbit: stop here
     this.onChange = null;    // called when a reference arrives (the app requests a frame)
-    this.orbitWorker = new Worker('orbit-worker.js?v=12'); // bump ?v= together with index.html
+    this.orbitWorker = new Worker('orbit-worker.js?v=17'); // bump ?v= together with index.html
     this.orbitWorker.onmessage = e => this._onRef(e.data);
     this.orbitWorker.onerror = e => { console.error('orbit worker:', e.message); this.refPending = null; };
     this.pick = null;        // {tex, fbo, w, h} small R32UI copy for the colour range
@@ -491,6 +535,8 @@ class FractalRenderer {
     this.lastMoveMeasure = 0;
     this.movePick = null;    // {tex, fbo, pbo, w, h} for asynchronous readbacks while moving
     this.asyncRead = null;   // {sync, m, started} readback in flight
+    this.stars = false;      // stars in empty areas (Space palette)
+    this.dpr = 1;            // device px per CSS px, set by app.js
     this.brightness = 0.5;   // -1 .. 2; 0 = exactly the classic look (dark), 0.5 shows more detail
   }
 
@@ -1015,7 +1061,45 @@ class FractalRenderer {
     gl.uniform1fv(u['uStopT[0]'], COLOUR_T.map(t => Math.pow(t, g)));
     gl.uniform1f(u.uScreenH, this.H);
     gl.uniform1f(u.uBright, ESCAPED_BRIGHTNESS);
+    gl.uniform1i(u.uStars, this.stars ? 1 : 0);
+    if (this.stars) {
+      const L = this._starLayers(view);
+      gl.uniform2f(u.uHalf, this.W / 2, this.H / 2);
+      gl.uniform1f(u.uDpr, this.dpr);
+      gl.uniform4fv(u['uStarA[0]'], L.a);
+      gl.uniform3iv(u['uStarI[0]'], L.i);
+    }
     gl.drawArrays(gl.TRIANGLES, 0, 3);
+  }
+
+  /**
+   * Star layers for the view: square cells of 2^m complex units, for the 4 sizes m whose cells
+   * are 24–384 CSS px on screen. Zooming in, the smallest layer fades in and the largest fades
+   * out, so stars stream outwards at any depth. The view centre's cell index and position in it
+   * come from the BigInt centre, so stars stay fixed in the plane even at 1e30.
+   */
+  _starLayers(view) {
+    const s = 4 / (view.zoom * this.W);           // complex units per device px
+    const B = 24 * this.dpr;                       // smallest cell size (device px)
+    const m0 = Math.ceil(Math.log2(B * s));
+    const a = new Float32Array(16), i = new Int32Array(12);
+    const sm = (e0, e1, x) => { const t = Math.min(1, Math.max(0, (x - e0) / (e1 - e0))); return t * t * (3 - 2 * t); };
+    for (let k = 0; k < 4; k++) {
+      const m = m0 + k;
+      const cellPx = Math.pow(2, m) / s;
+      const shift = FX_BITS + m;
+      if (shift < 0) continue;                     // deeper than the fixed point can say
+      const split = (c) => {
+        const idx = c >> BigInt(shift);
+        const rem = c - (idx << BigInt(shift));
+        const drop = Math.max(0, shift - 52);
+        return [Number(rem >> BigInt(drop)) / Math.pow(2, shift - drop), Number(BigInt.asUintN(12, idx))];
+      };
+      const [fx_, ix] = split(view.cx), [fy, iy] = split(view.cy);
+      a.set([fx_, fy, s / Math.pow(2, m), sm(B, 2 * B, cellPx) * (1 - sm(8 * B, 16 * B, cellPx))], k * 4);
+      i.set([ix, iy, m & 1023], k * 3);
+    }
+    return { a, i };
   }
 
   /** Debug helper: raw values of the front texture at texel (x, y) (row 0 = top). */

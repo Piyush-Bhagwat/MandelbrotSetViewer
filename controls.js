@@ -51,6 +51,7 @@ function saveLocation() {
   locations.push({ ...loc, formula: currentFormula });
 
   localStorage.setItem("locations", JSON.stringify(locations));
+  requestFrame(); // show its name
 
  rebuildGallery();
 }
@@ -86,6 +87,9 @@ document.addEventListener("click", (e) => {
 });
 
 rebuildGallery();
+// After a choice, let go of the dropdown's focus: keyboard shortcuts work again at once, and
+// the panel numbers (frozen while a dropdown has focus, see updateStats) update again.
+document.querySelectorAll('#panel select').forEach(sel => sel.addEventListener('change', () => sel.blur()));
 document.addEventListener('keydown', e => {
   if (e.key === 'Escape') document.getElementById('infoModal').classList.remove('show');
 });

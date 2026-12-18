@@ -10,4 +10,9 @@ const PALETTES = {
   lava: [[5, 0, 0], [120, 10, 0], [220, 50, 0], [255, 160, 0], [255, 255, 180], [80, 5, 0]],
   synthwave: [[10, 0, 20], [120, 0, 180], [220, 0, 150], [0, 200, 255], [255, 240, 0], [60, 0, 120]],
   forest: [[5, 15, 5], [20, 60, 20], [60, 120, 40], [120, 180, 60], [220, 210, 120], [30, 80, 30]],
+  // Space: night-sky blues into nebula violet and pink, with stars in the empty areas (STARRY).
+  space: [[2, 3, 12], [14, 20, 62], [70, 40, 140], [190, 70, 170], [255, 170, 130], [250, 244, 255]],
 };
+
+// Palettes that draw stars in empty areas (inside the set and flat dark regions).
+const STARRY = new Set(['space']);

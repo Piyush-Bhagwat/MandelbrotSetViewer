@@ -535,7 +535,9 @@ canvas {
   font-family: var(--mono);
   font-size: 10.5px;
   line-height: 1.35;
-  max-height: 5.5em;
+  /* Fixed height (3 lines), so the controls below never move while the numbers change;
+     an open dropdown would be closed by the shift in some browsers. */
+  height: 4.05em;
   overflow-y: auto;
 }
 

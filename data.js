@@ -96,6 +96,14 @@ let locations = [
         "iteration": 1050
     },
     {
+        "name": "FurthestWormhole",
+        "formula": "mandelbrot",
+        "zoom": 1e31,
+        "centerX": "-0.619186005054129719688820343920859921109",
+        "centerY": "0.404776989920568298280087548587726913760",
+        "iteration": 5470
+    },
+    {
         "name": "Sun",
         "zoom": 44427,
         "formula": "mandelbrot",

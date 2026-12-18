@@ -2,7 +2,6 @@
 <html lang="en">
 
 <head>
-  <script src="https://cdn.jsdelivr.net/npm/p5@1.11.10/lib/p5.js"></script>
   <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
   <link rel="stylesheet" type="text/css" href="style.css" />
   <meta charset="utf-8" />
@@ -69,6 +68,9 @@
 
     </div>
   </div>
+  <canvas id="view"></canvas>
+  <canvas id="overlay"></canvas>
+  <div id="fatal"></div>
   <main>
     <button class="nav-btn" id="navBtn" onclick="toggleNav()">Explorer</button>
     <div class="credits">made by <a href="https://piyushs-portfolio.netlify.app/" target="_blank">abNORMAL</a></div>
@@ -115,7 +117,7 @@
 
       <div class="section">
         <div class="section-label">Formula</div>
-        <select id="formulaSelect" onchange="currentFormula=this.value; startProgressive(); rebuildGallery()">
+        <select id="formulaSelect" onchange="setFormula(this.value)">
           <option value="mandelbrot">Mandelbrot</option>
           <option value="burning">Burning Ship</option>
           <option value="tricorn">Tricorn</option>
@@ -126,7 +128,7 @@
         </select>
 
         <div class="section-label" style="margin-top:8px">Color</div>
-        <select id="colorSelect" onchange="currentColor=this.value; startProgressive();">
+        <select id="colorSelect" onchange="setPalette(this.value)">
           <option value="original">Original</option>
           <option value="pastel">Pastel</option>
           <option value="bnw">Black & White</option>
@@ -156,9 +158,11 @@
   <audio id="stay" src="./STAY.mp3" loop></audio>
 
   <script src="formulas.js"></script>
+  <script src="palettes.js"></script>
   <script src="data.js"></script>
   <script src="controls.js"></script>
-  <script src="sketch.js"></script>
+  <script src="renderer.js"></script>
+  <script src="app.js"></script>
 </body>
 
 </html>

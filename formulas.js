@@ -1,6 +1,6 @@
 // formulas.js
 // One iteration step z -> f(z) + c for every supported formula.
-// Shared by worker.js (importScripts) and the page (orbit drawing), so both always agree.
+// Used by the page for orbit drawing; the GPU versions of the same formulas are in renderer.js.
 // (a, b) = current z, (oa, ob) = c.
 function iterate(formula, a, b, oa, ob) {
   let aa, bb;

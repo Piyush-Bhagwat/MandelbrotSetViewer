@@ -16,6 +16,36 @@ canvas {
   display: block;
 }
 
+/* WebGL fractal + 2D overlay (orbits, joystick), both full window */
+#view,
+#overlay {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  z-index: 0;
+}
+
+#overlay {
+  pointer-events: none;
+}
+
+#fatal {
+  display: none;
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  max-width: 420px;
+  padding: 16px 20px;
+  border-radius: 8px;
+  background: rgba(20, 20, 20, 0.95);
+  color: #eee;
+  font-family: 'Segoe UI', sans-serif;
+  font-size: 14px;
+  z-index: 20;
+}
+
 /* ── toggle button ── */
 .nav-btn {
   position: fixed;

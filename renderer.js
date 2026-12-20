@@ -384,6 +384,13 @@ uniform float uStopT[${COLOUR_P.length}]; // ... and the palette position each o
 uniform sampler2D uPalette;
 uniform float uScreenH;
 uniform float uBright;
+// Palette effects (palettes.js paletteFx): living colours shift the palette along the counts.
+uniform vec3 uInside;       // colour inside the set
+uniform float uBands;       // palette repeats from the outside in
+uniform int uCyclic;        // 1: the palette wraps around; 0: it is mirrored at each end
+uniform int uEven;          // 1: bands follow screen area (quantiles) half-way, so they spread evenly
+uniform float uPhase;       // living colours: how far the palette has flowed (period 2)
+uniform float uFlowAmp;     // living colours on other palettes: ripple strength (0 = off)
 // Stars (Space palette): 4 layers of star cells fixed in the complex plane, see starLayers().
 uniform int uStars;
 uniform vec2 uHalf;         // screen centre (device px) = view centre
@@ -392,7 +399,16 @@ uniform vec4 uStarA[4];     // (cell x, cell y of the view centre within its cel
 uniform ivec3 uStarI[4];    // (cell index of the view centre mod 4096 in x, y; layer id)
 out vec4 fragColor;
 
-vec3 insideColour() { return texture(uPalette, vec2(0.5 / 256.0, 0.5)).rgb; }
+vec3 insideColour() { return uInside; }
+
+// Palette colour at position t (0..1 from the outside in), with bands and flow. Subtracting the
+// phase (wrap-around palettes only) moves every colour towards higher counts, so the bands
+// drift in towards the set.
+vec3 paletteAt(float t) {
+  float s = t * uBands - (uCyclic == 1 ? uPhase : 0.0);
+  float p = uCyclic == 1 ? fract(s) : 1.0 - abs(1.0 - mod(s, 2.0));
+  return texture(uPalette, vec2((p * 255.0 + 0.5) / 256.0, 0.5)).rgb;
+}
 
 uvec2 pcg2d(uvec2 v) {
   v = v * 1664525u + 1013904223u;
@@ -431,18 +447,30 @@ vec4 colourOf(uint raw) {
   if (raw == 0u) return vec4(insideColour(), 1.0);
   float v = float(raw - 1u) / 256.0;
   // Piecewise-linear count -> palette position through the quantile stops.
+  const float P[${COLOUR_P.length}] = float[](${COLOUR_P.map(x => x.toFixed(3)).join(', ')});
   float t = uStopT[0] * clamp(v / max(uStopV[0], 1e-3), 0.0, 1.0);
+  float q = 0.0;              // share of the screen with a lower count (quantile)
   for (int k = 0; k < ${COLOUR_P.length - 1}; k++) {
     if (v > uStopV[k]) {
-      float f = (v - uStopV[k]) / max(uStopV[k + 1] - uStopV[k], 1e-3);
-      t = mix(uStopT[k], uStopT[k + 1], min(f, 1.0));
+      float f = min((v - uStopV[k]) / max(uStopV[k + 1] - uStopV[k], 1e-3), 1.0);
+      t = mix(uStopT[k], uStopT[k + 1], f);
+      q = mix(P[k], P[k + 1], f);
     }
   }
   // Past the brightest pixel of the last frame: keep going up at the last slope.
   int L = ${COLOUR_P.length - 1};
   if (v > uStopV[L]) t = uStopT[L] + (v - uStopV[L]) / max(uStopV[L] - uStopV[0], 1.0) * (1.0 - uStopT[L]);
   t = clamp(t, 0.0, 1.0);
-  vec3 c = min(texture(uPalette, vec2((t * 255.0 + 0.5) / 256.0, 0.5)).rgb * uBright, vec3(1.0));
+  // Most of the screen has a low t, so banded palettes would show one flat band there: they
+  // use half quantile (equal area per band), half sqrt(t) (more bands near the set).
+  float even = 0.5 * q + 0.5 * sqrt(t);
+  float pos = uEven == 1 ? even : t;
+  // Palettes that don't wrap can't flow without the dark background cycling through every
+  // colour; there, living colours are ripples of +-40 % that travel in towards the set.
+  if (uCyclic == 0 && uFlowAmp > 0.0) {
+    pos = clamp(pos * (1.0 + 0.4 * uFlowAmp * sin(6.2831853 * (even * 3.0 - uPhase))), 0.0, 1.0);
+  }
+  vec3 c = min(paletteAt(pos) * uBright, vec3(1.0));
   return vec4(c, 1.0 - smoothstep(0.08, 0.22, t));
 }
 
@@ -525,6 +553,89 @@ function paletteTexels(stops) {
   return data;
 }
 
+// ── Dream style: post-processing of the coloured picture ────────────────────
+// The display pass draws into an offscreen texture; a quarter-size copy keeps only the bright
+// parts and is blurred (the glow); the composite pass adds the glow, splits the colours a
+// little towards the edges, slowly turns the hues, lifts the shadows softly and darkens the
+// corners. Everything is relative to the picture's size, so big images look like the screen.
+const DREAM_BLOOM_MAX = 1024;   // glow texture width at most (texels)
+
+// Bright pass + downsample: 4 bilinear taps (covering 4×4 source texels at lod uLod).
+const DREAM_BRIGHT_SRC = `#version 300 es
+precision highp float;
+uniform sampler2D uSrc;
+uniform vec2 uTexel;       // one source texel at lod uLod, in uv
+uniform vec2 uSize;        // target size (px)
+uniform float uLod;
+out vec4 fragColor;
+void main() {
+  vec2 uv = gl_FragCoord.xy / uSize;
+  vec3 c = textureLod(uSrc, uv + uTexel * vec2(-1.0, -1.0), uLod).rgb + textureLod(uSrc, uv + uTexel * vec2(1.0, -1.0), uLod).rgb
+         + textureLod(uSrc, uv + uTexel * vec2(-1.0, 1.0), uLod).rgb + textureLod(uSrc, uv + uTexel * vec2(1.0, 1.0), uLod).rgb;
+  c *= 0.25;
+  float l = dot(c, vec3(0.299, 0.587, 0.114));
+  fragColor = vec4(c * (0.25 + 0.75 * smoothstep(0.05, 0.6, l)), 1.0); // some soft focus everywhere, more glow where bright
+}`;
+
+// Separable 9-tap Gaussian, run horizontally then vertically.
+const DREAM_BLUR_SRC = `#version 300 es
+precision highp float;
+uniform sampler2D uSrc;
+uniform vec2 uDir;         // one step, in uv
+uniform vec2 uSize;
+out vec4 fragColor;
+void main() {
+  vec2 uv = gl_FragCoord.xy / uSize;
+  vec3 c = texture(uSrc, uv).rgb * 0.227027;
+  c += (texture(uSrc, uv + uDir * 1.384615).rgb + texture(uSrc, uv - uDir * 1.384615).rgb) * 0.316216;
+  c += (texture(uSrc, uv + uDir * 3.230769).rgb + texture(uSrc, uv - uDir * 3.230769).rgb) * 0.070270;
+  fragColor = vec4(c, 1.0);
+}`;
+
+const DREAM_COMPOSITE_SRC = `#version 300 es
+precision highp float;
+uniform sampler2D uScene;
+uniform sampler2D uBloom;
+uniform vec2 uFull;        // size of the whole picture (px)
+uniform vec2 uOffset;      // this tile's origin in the picture (px)
+uniform float uTime;       // seconds
+uniform int uFlipY;        // 1: the scene texture has its first row at the top (uploaded image)
+out vec4 fragColor;
+
+vec3 hueTurn(vec3 c, float a) {   // rotate the hue around the grey axis (YIQ)
+  const mat3 toYIQ = mat3(0.299, 0.596, 0.211, 0.587, -0.274, -0.523, 0.114, -0.322, 0.312);
+  const mat3 toRGB = mat3(1.0, 1.0, 1.0, 0.956, -0.272, -1.106, 0.621, -0.647, 1.703);
+  vec3 yiq = toYIQ * c;
+  float cs = cos(a), sn = sin(a);
+  yiq.yz = mat2(cs, sn, -sn, cs) * yiq.yz;
+  return toRGB * yiq;
+}
+
+void main() {
+  vec2 uv = (gl_FragCoord.xy + uOffset) / uFull;
+  vec2 d = uv - 0.5;
+  d.x *= uFull.x / uFull.y;               // round, not stretched with the screen
+  float r2 = dot(d, d);
+  // Colour fringe: red and blue drift apart towards the edges.
+  vec2 off = (uv - 0.5) * r2 * 0.018;
+  vec2 su = uFlipY == 1 ? vec2(uv.x, 1.0 - uv.y) : uv;
+  vec2 so = uFlipY == 1 ? vec2(off.x, -off.y) : off;
+  vec3 c = vec3(texture(uScene, su + so).r, texture(uScene, su).g, texture(uScene, su - so).b);
+  // Glow, gently breathing, added as "screen" so it never clips hard.
+  vec3 b = texture(uBloom, uv).rgb * (0.9 + 0.25 * sin(uTime * 0.45));
+  c = mix(c, b, 0.18);                                   // soft focus
+  float bl = dot(b, vec3(0.299, 0.587, 0.114));
+  c = 1.0 - (1.0 - c) * (1.0 - min(b * (2.2 / (1.0 + 5.0 * bl)), 1.0)); // less where already bright
+  // Slow hue drift (a full turn in ~2.5 minutes, swaying a little), a touch more saturation.
+  c = hueTurn(c, uTime * 0.042 + 0.25 * sin(uTime * 0.11));
+  float l = dot(c, vec3(0.299, 0.587, 0.114));
+  c = mix(vec3(l), c, 1.18);
+  // Soft lift of the shadows (a haze), then a vignette.
+  c = mix(c, sqrt(max(c, 0.0)), 0.3);
+  c *= mix(1.0, 0.35, smoothstep(0.05, 0.5, r2));
+  fragColor = vec4(clamp(c, 0.0, 1.0), 1.0);
+}`;
+
 class FractalRenderer {
   // stars: draw stars in empty areas (Space palette); dpr: device px per CSS px (set by app.js)
   constructor(canvas) {
@@ -563,7 +674,7 @@ class FractalRenderer {
     this.improveStreak = 0;  // consecutive "better reference" requests (safety cap)
     this.improveBlocked = false; // the last improvement didn't give a longer orbit: stop here
     this.onChange = null;    // called when a reference arrives (the app requests a frame)
-    this.orbitWorker = new Worker('orbit-worker.js?v=32'); // bump ?v= together with index.html
+    this.orbitWorker = new Worker('orbit-worker.js?v=46'); // bump ?v= together with index.html
     this.orbitWorker.onmessage = e => this._onRef(e.data);
     this.orbitWorker.onerror = e => { console.error('orbit worker:', e.message); this.refPending = null; };
     this.pick = null;        // {tex, fbo, w, h} small R32UI copy for the colour range
@@ -580,6 +691,11 @@ class FractalRenderer {
     this.asyncRead = null;   // {sync, m, started} readback in flight
     this.stars = false;      // stars in empty areas (Space palette)
     this.dpr = 1;            // device px per CSS px, set by app.js
+    this.flowPhase = 0;      // living colours: palette shift, advanced by app.js
+    this.flowAmp = 0;        // living colours: ripple strength on palettes that don't wrap (0–1)
+    this.dream = false;      // Dream style post-processing (see DREAM_COMPOSITE_SRC)
+    this.dreamTime = 0;      // seconds, advanced by app.js (hue drift, breathing glow)
+    this.dreamT = null;      // its textures, made on first use: {W, H, scene, sceneFbo, bw, bh, a, b}
     this.brightness = 0.5;   // -1 .. 2; 0 = exactly the classic look (dark), 0.5 shows more detail
   }
 
@@ -654,8 +770,9 @@ class FractalRenderer {
     this.job = null;
   }
 
-  /** stops: array of [r, g, b] (0–255), spread evenly over the palette. */
+  /** stops: array of [r, g, b] (0–255), spread evenly over the palette; stops.fx: effects. */
   setPalette(stops) {
+    this.fx = paletteFx(stops);
     const data = paletteTexels(stops);
     const gl = this.gl;
     gl.bindTexture(gl.TEXTURE_2D, this.paletteTex);
@@ -663,6 +780,8 @@ class FractalRenderer {
   }
 
   get busy() { return !!this.job; }
+  /** Drop the job in progress (its rows are no longer shown). */
+  cancelJob() { this.job = null; }
   get frontKey() { return this.front ? this.front.key : null; }
   get jobKey() { return this.job ? this.job.key : null; }
 
@@ -1088,7 +1207,8 @@ class FractalRenderer {
     const gl = this.gl;
     this._pollAsyncSample();
     const { p, u } = this.display;
-    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    const D = this.dream ? this._dreamTargets() : null;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, D ? D.sceneFbo : null);
     gl.viewport(0, 0, this.W, this.H);
     gl.useProgram(p);
     gl.bindVertexArray(this.vao);
@@ -1121,6 +1241,7 @@ class FractalRenderer {
     gl.uniform1fv(u['uStopT[0]'], COLOUR_T.map(t => Math.pow(t, g)));
     gl.uniform1f(u.uScreenH, this.H);
     gl.uniform1f(u.uBright, ESCAPED_BRIGHTNESS);
+    this._fxUniforms(u);
     gl.uniform1i(u.uStars, this.stars ? 1 : 0);
     if (this.stars) {
       const L = this._starLayers(view);
@@ -1130,6 +1251,157 @@ class FractalRenderer {
       gl.uniform3iv(u['uStarI[0]'], L.i);
     }
     gl.drawArrays(gl.TRIANGLES, 0, 3);
+    if (D) {
+      this._dreamBloom(D.scene, this.W, this.H, 0, D);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      this._dreamComposite(D.scene, D, this.W, this.H, 0, 0, this.W, this.H, false);
+    }
+  }
+
+  // ── Dream style ───────────────────────────────────────────────────────────
+  _rgbaTarget(w, h, mipmaps = false) {
+    const gl = this.gl;
+    const tex = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.texStorage2D(gl.TEXTURE_2D, mipmaps ? Math.floor(Math.log2(Math.max(w, h))) + 1 : 1, gl.RGBA8, w, h);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, mipmaps ? gl.LINEAR_MIPMAP_LINEAR : gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    const fbo = gl.createFramebuffer();
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+    return { tex, fbo };
+  }
+
+  _freeTarget(t) { if (t) { this.gl.deleteTexture(t.tex); this.gl.deleteFramebuffer(t.fbo); } }
+
+  /** Glow textures for a picture of w×h; the screen's also has the offscreen scene. */
+  _bloomTargets(w, h) {
+    const bw = Math.max(16, Math.min(DREAM_BLOOM_MAX, Math.round(w / 4)));
+    const bh = Math.max(16, Math.round(bw * h / w));
+    return { bw, bh, a: this._rgbaTarget(bw, bh), b: this._rgbaTarget(bw, bh) };
+  }
+
+  _dreamTargets() {
+    const D = this.dreamT;
+    if (D && D.W === this.W && D.H === this.H) return D;
+    this.freeDream();
+    const s = this._rgbaTarget(this.W, this.H);
+    this.dreamT = { W: this.W, H: this.H, scene: s.tex, sceneFbo: s.fbo, ...this._bloomTargets(this.W, this.H) };
+    if (!this.dreamProg) {
+      this.dreamProg = {
+        bright: this._program(VERT_SRC, DREAM_BRIGHT_SRC),
+        blur: this._program(VERT_SRC, DREAM_BLUR_SRC),
+        comp: this._program(VERT_SRC, DREAM_COMPOSITE_SRC),
+      };
+    }
+    return this.dreamT;
+  }
+
+  /** Free the Dream textures (when it is turned off). */
+  freeDream() {
+    const D = this.dreamT;
+    if (!D) return;
+    this._freeTarget({ tex: D.scene, fbo: D.sceneFbo });
+    this._freeTarget(D.a); this._freeTarget(D.b);
+    this.dreamT = null;
+  }
+
+  /** Glow of texture src (w×h) into B.a: bright pass, then two rounds of H+V blur. */
+  _dreamBloom(src, w, h, lod, B) {
+    const gl = this.gl, P = this.dreamProg;
+    gl.bindVertexArray(this.vao);
+    gl.viewport(0, 0, B.bw, B.bh);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, B.a.fbo);
+    gl.useProgram(P.bright.p);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, src);
+    gl.uniform1i(P.bright.u.uSrc, 0);
+    gl.uniform2f(P.bright.u.uTexel, Math.pow(2, lod) / w, Math.pow(2, lod) / h);
+    gl.uniform2f(P.bright.u.uSize, B.bw, B.bh);
+    gl.uniform1f(P.bright.u.uLod, lod);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    gl.useProgram(P.blur.p);
+    gl.uniform1i(P.blur.u.uSrc, 0);
+    gl.uniform2f(P.blur.u.uSize, B.bw, B.bh);
+    for (const spread of [1, 2.5, 5]) {
+      gl.bindFramebuffer(gl.FRAMEBUFFER, B.b.fbo);
+      gl.bindTexture(gl.TEXTURE_2D, B.a.tex);
+      gl.uniform2f(P.blur.u.uDir, spread / B.bw, 0);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, B.a.fbo);
+      gl.bindTexture(gl.TEXTURE_2D, B.b.tex);
+      gl.uniform2f(P.blur.u.uDir, 0, spread / B.bh);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+    }
+  }
+
+  /** Composite pass into the bound framebuffer: a tile (x0, y0, tw×th) of a w×h picture. */
+  _dreamComposite(scene, B, w, h, x0, y0, tw, th, flipY) {
+    const gl = this.gl, C = this.dreamProg.comp;
+    gl.viewport(0, 0, tw, th);
+    gl.useProgram(C.p);
+    gl.bindVertexArray(this.vao);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, scene);
+    gl.activeTexture(gl.TEXTURE1);
+    gl.bindTexture(gl.TEXTURE_2D, B.a.tex);
+    gl.uniform1i(C.u.uScene, 0);
+    gl.uniform1i(C.u.uBloom, 1);
+    gl.uniform2f(C.u.uFull, w, h);
+    gl.uniform2f(C.u.uOffset, x0, y0);
+    gl.uniform1f(C.u.uTime, this.dreamTime);
+    gl.uniform1i(C.u.uFlipY, flipY ? 1 : 0);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    gl.activeTexture(gl.TEXTURE0);
+  }
+
+  /**
+   * Dream style on a finished picture (a 2D canvas, e.g. from Save image), in place.
+   * Returns false if the picture is too big for a texture (then it is left as it was).
+   */
+  dreamImage(canvas) {
+    const gl = this.gl, w = canvas.width, h = canvas.height;
+    if (Math.max(w, h) > gl.getParameter(gl.MAX_TEXTURE_SIZE)) return false;
+    this._dreamTargets();                                   // programs
+    const src = this._rgbaTarget(w, h, true);
+    gl.bindTexture(gl.TEXTURE_2D, src.tex);
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);           // GL order: first row at the bottom
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, canvas);
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+    gl.generateMipmap(gl.TEXTURE_2D);
+    const B = this._bloomTargets(w, h);
+    this._dreamBloom(src.tex, w, h, Math.max(0, Math.log2(w / B.bw) - 2), B);
+    // Composite in tiles, read back (bottom row first) and write the rows top-down.
+    const T = 2048, out = this._rgbaTarget(Math.min(T, w), Math.min(T, h));
+    const ctx = canvas.getContext('2d');
+    for (let y0 = 0; y0 < h; y0 += T) {
+      for (let x0 = 0; x0 < w; x0 += T) {
+        const tw = Math.min(T, w - x0), th = Math.min(T, h - y0);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, out.fbo);
+        this._dreamComposite(src.tex, B, w, h, x0, y0, tw, th, false);
+        const buf = new Uint8ClampedArray(tw * th * 4);
+        gl.readPixels(0, 0, tw, th, gl.RGBA, gl.UNSIGNED_BYTE, buf);
+        const img = new ImageData(tw, th), d = img.data, row = tw * 4;
+        for (let y = 0; y < th; y++) d.set(buf.subarray((th - 1 - y) * row, (th - y) * row), y * row);
+        ctx.putImageData(img, x0, h - y0 - th);           // GL y0 counts from the bottom
+      }
+    }
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    this._freeTarget(src); this._freeTarget(out); this._freeTarget(B.a); this._freeTarget(B.b);
+    return true;
+  }
+
+  /** Palette effects: inside colour, bands, wrap-around and the living-colours phase. */
+  _fxUniforms(u) {
+    const gl = this.gl, fx = this.fx || paletteFx(null);
+    gl.uniform3f(u.uInside, fx.inside[0] / 255, fx.inside[1] / 255, fx.inside[2] / 255);
+    gl.uniform1f(u.uBands, fx.bands);
+    gl.uniform1i(u.uCyclic, fx.cyclic ? 1 : 0);
+    gl.uniform1i(u.uEven, fx.bands > 1 ? 1 : 0);
+    gl.uniform1f(u.uPhase, this.flowPhase % 2);
+    gl.uniform1f(u.uFlowAmp, this.flowAmp);
   }
 
   /**
@@ -1241,6 +1513,7 @@ class FractalRenderer {
     gl.uniform1fv(u['uStopT[0]'], COLOUR_T.map(t => Math.pow(t, g)));
     gl.uniform1f(u.uScreenH, T);
     gl.uniform1f(u.uBright, ESCAPED_BRIGHTNESS);
+    this._fxUniforms(u);
     gl.uniform1i(u.uStars, this.stars ? 1 : 0);
     if (this.stars) {
       const L = this._starLayers({ cx: j.cx, cy: j.cy, zoom: 4 / (j.step * T) }, T, starDpr);

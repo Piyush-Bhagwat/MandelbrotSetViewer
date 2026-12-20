@@ -38,6 +38,14 @@ let showNames = localStorage.getItem('names') !== '0'; // names of gallery/saved
 let labelBoxes = [];            // where names were drawn this frame: {x0, y0, x1, y1, loc}
 const locPoints = new WeakMap(); // location -> {cx, cy} as BigInt (parsed once)
 
+// Living colours: the palette flows slowly along the escape counts (renderer.flowPhase), so the
+// picture moves without the geometry changing. Only the display pass reruns, ~30 times a second.
+const FLOW_RATE = 0.06;         // palette lengths per second at ×1
+let flowOn = localStorage.getItem('flow') === '1';
+let FLOW_SPEED = Math.min(4, Math.max(0.25, +localStorage.getItem('flowSpeed') || 1)); // ×0.25–×4
+let flowTimer = null;           // the next idle flow frame
+let dreamOn = localStorage.getItem('dream') === '1'; // Dream style (renderer.dream): glow, hue drift, vignette
+
 let ANIM_SPEED = Math.min(1, Math.max(0.01, +localStorage.getItem('animSpeed') || 1)); // 0.01–1: slows fly-to, eased zoom, glides
 
 let panAnim = null;             // click-to-centre: {cx, cy} target centre (BigInt), eased
@@ -133,10 +141,10 @@ function smoothZoom(x, y, factor) {
 }
 
 // Any user zoom/pan/drag stops a fly-to, and with it auto explore.
-function stopFlight() { flight = null; stopExplore(); }
+function stopFlight() { flight = null; stopExplore(); stopJourney(); }
 
 // ─── Pause / resume ──────────────────────────────────────────────────────────
-function animationRunning() { return !!(flight || zoomAnim || panAnim || explore); }
+function animationRunning() { return !!(flight || zoomAnim || panAnim || explore || journey); }
 
 function togglePause(on) {
   if (!animationRunning()) { animPaused = false; updateFlightBar(); return; }
@@ -159,11 +167,13 @@ function stopAnimations() {
 let flightBarState = '';
 function updateFlightBar() {
   if (!animationRunning()) animPaused = false;
-  const state = flight || explore ? (explore ? 'x' : '') + (animPaused ? 'paused' : 'flying') : '';
+  const state = flight || explore || journey ? (explore ? 'x' : journey ? 'j' : '') + (animPaused ? 'paused' : 'flying') : '';
   if (state === flightBarState) return;
   flightBarState = state;
   document.getElementById('flightBar').classList.toggle('show', !!state);
-  document.getElementById('flightLabel').hidden = !explore;
+  const label = document.getElementById('flightLabel');
+  label.hidden = !explore && !journey;
+  label.textContent = journey ? '∞ Journey' : '✦ Exploring';
   const btn = document.getElementById('pauseBtn');
   btn.textContent = animPaused ? '▶ Resume' : '❚❚ Pause';
   btn.title = animPaused ? 'Resume (Space)' : 'Pause (Space)';
@@ -181,6 +191,7 @@ let explore = null;             // {readyAt, hops} while exploring
 function toggleExplore(on) {
   on = typeof on === 'boolean' ? on : !explore;
   if (on === !!explore) return;
+  if (on) stopJourney();
   explore = on ? { readyAt: 0, hops: 0 } : null;
   if (on) { animPaused = false; toast('Auto explore · Space pauses · Esc or a drag stops', 3000); }
   const b = document.getElementById('exploreBtn');
@@ -246,6 +257,167 @@ function exploreNext(f) {
   const pick = top[Math.floor(Math.random() * top.length)];
   const [ox, oy] = screenOffset((cand[pick + 1] + 0.5) / w * cssW(), (cand[pick + 2] + 0.5) / h * cssH());
   exploreFly(view.cx + fx(ox), view.cy + fx(oy), Math.min(maxZ, view.zoom * (8 + Math.random() * 40)));
+}
+
+// ─── Infinite journey ────────────────────────────────────────────────────────
+// A continuous, cinematic zoom with no stops: the view zooms at a steady rate and the centre
+// steers smoothly towards a target, a detailed point (high escape count) picked from the last
+// frame. Every ~6× of zoom, or when the target turns out to be inside the set, a new target is
+// picked near the old one, so the path stays continuous. When the view fills with the inside
+// of the set or flat empty space it pulls back and dives elsewhere; near the depth limit it
+// fades to black and starts again from the overview.
+//
+// Rendering: "keyframes". Each is a full view at the current position in the fast mode,
+// rendered a few rows per frame (moveBudget) and never restarted while the view moves; the
+// display pass stretches the last finished keyframe to the current view. The zoom rate is
+// limited so a keyframe is magnified at most ~1.35× before the next one is ready: deep (slow)
+// views zoom more slowly and stay sharp. Any drag, wheel, zoom key or Esc stops it.
+const JOURNEY_RATE = Math.LN2 / 4;      // log-zoom per second at ×1 Animation speed (×2 every 4 s)
+const JOURNEY_MAX_MAG = Math.log(1.35); // most a keyframe may be magnified before the next is ready
+const JOURNEY_STEER = 0.55;             // per second: share of the way to the target
+const JOURNEY_RETARGET = 6;             // pick a new target every this much deeper
+let journey = null;
+
+function toggleJourney(on) {
+  on = typeof on === 'boolean' ? on : !journey;
+  if (on === !!journey) return;
+  if (on) {
+    stopExplore();
+    flight = null; zoomAnim = null; panAnim = null; animPaused = false;
+    journey = {
+      mode: 'dive', rate: 0, target: null, pickZoom: view.zoom, picks: 0,
+      res: 1, kfAvg: 400, kfN: 0, kfStart: 0, outTo: 0, fadeAt: 0,
+    };
+    toast('Infinite journey · Space pauses · Esc or a drag stops', 3000);
+  } else {
+    journey = null;
+    setVeil(false);
+  }
+  const b = document.getElementById('journeyBtn');
+  b.classList.toggle('on', on);
+  b.textContent = on ? '■ Stop journey' : '∞ Infinite journey';
+  updateFlightBar();
+  requestFrame();
+}
+
+function stopJourney() { if (journey) toggleJourney(false); }
+
+// Black veil for the restart (CSS transition on opacity).
+function setVeil(on) { document.getElementById('veil').classList.toggle('show', on); }
+
+// Called every frame before the view is used; moves the view. Returns true while moving.
+function updateJourney(now, dt) {
+  const J = journey;
+  if (!J || animPaused) return false;
+  const s = dt / 1000;
+  const base = JOURNEY_RATE * ANIM_SPEED;
+  let want;
+  if (J.mode === 'out') {
+    want = -base * 5;                                   // pull back quickly (×2 in ~0.8 s at ×1)
+    if (view.zoom <= J.outTo) { J.mode = 'dive'; J.target = null; J.pickZoom = view.zoom; }
+  } else if (J.mode === 'fade') {
+    want = J.rate;                                      // keep drifting while it goes dark
+    if (now >= J.fadeAt) {                              // dark: start over from the overview
+      view.cx = fx(-0.5); view.cy = 0n; view.zoom = 1;
+      renderer.cancelJob();                             // a keyframe of the deep view
+      J.mode = 'dive'; J.target = null; J.pickZoom = 1; J.rate = 0; want = 0;
+      setTimeout(() => setVeil(false), 250);
+    }
+  } else {
+    // Sharpness first: limited by how long keyframes take; stand still while a reference
+    // orbit is computed (the screen would only show a stretched old frame).
+    want = Math.min(base, JOURNEY_MAX_MAG / (2 * J.kfAvg / 1000));
+    if (renderer.waitingForReference) want = 0;
+    if (!J.target) want *= 0.4;
+    if (view.zoom > maxZoomFor(currentFormula) / 30) {  // near the depth limit: fade and restart
+      J.mode = 'fade'; J.fadeAt = now + 1400;
+      setVeil(true);
+    }
+  }
+  J.rate += (want - J.rate) * Math.min(1, s / 0.8);
+  view.zoom = clampZoom(view.zoom * Math.exp(J.rate * s));
+
+  // Steer: close a share of the distance to the target each second, at most 0.3 view widths/s.
+  if (J.target && J.mode === 'dive') {
+    const width = 4 / view.zoom;
+    let dx = fxNum(J.target.cx - view.cx), dy = fxNum(J.target.cy - view.cy);
+    const k = 1 - Math.exp(-JOURNEY_STEER * s);
+    dx *= k; dy *= k;
+    const lim = 0.3 * width * s, len = Math.hypot(dx, dy);
+    if (len > lim) { dx *= lim / len; dy *= lim / len; }
+    view.cx += fx(dx); view.cy += fx(dy);
+  }
+  return true;
+}
+
+// A keyframe finished: time it, adapt its resolution, check the view and the target.
+function journeyKeyframeDone(now) {
+  const J = journey;
+  const ms = now - J.kfStart;
+  J.kfAvg += (ms - J.kfAvg) * 0.3;
+  if (J.kfAvg > 1200) J.res = Math.max(0.5, Math.round((J.res - 0.1) * 20) / 20);
+  else if (J.kfAvg < 450 && J.res < 1) J.res = Math.min(1, Math.round((J.res + 0.05) * 20) / 20);
+  if (J.mode !== 'dive') return;
+
+  const f = renderer.front;
+  const { buf, w, h } = renderer._sample(f, 160);      // row 0 = top of the screen
+  let inside = 0, lo = Infinity, hi = 0;
+  const cand = [];
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const raw = buf[(y * w + x) * 4];
+      if (!raw) { inside++; continue; }
+      if (raw < lo) lo = raw;
+      if (raw > hi) hi = raw;
+      if (y >= h * 0.15 && y < h * 0.85 && x >= w * 0.15 && x < w * 0.85) cand.push(raw, x, y);
+    }
+  }
+  // Dead end: mostly inside, or flat empty space (counts within 2 iterations): pull back.
+  if (inside > 0.7 * w * h || hi - lo < 512 || cand.length < 180) {
+    J.mode = 'out'; J.target = null;
+    J.outTo = Math.max(0.8, view.zoom / (15 + Math.random() * 25));
+    return;
+  }
+  // Share of "inside" pixels in a (2r+1)² window: a good target sits next to the set, with
+  // detail around it, not swallowed by it.
+  const insideNear = (cx, cy, r) => {
+    let n = 0, m = 0;
+    for (let y = Math.max(0, cy - r); y <= Math.min(h - 1, cy + r); y++) {
+      for (let x = Math.max(0, cx - r); x <= Math.min(w - 1, cx + r); x++, m++) if (!buf[(y * w + x) * 4]) n++;
+    }
+    return m ? n / m : 1;
+  };
+  // Where the target is on this keyframe; it is lost if it has left the screen or turned out
+  // to lie in a mostly black area.
+  const sc = 4 / (f.zoom * w);                             // complex units per sample px
+  let tx = w / 2, ty = h / 2, targetOk = false;
+  if (J.target) {
+    tx = w / 2 + fxNum(J.target.cx - f.cx) / sc;
+    ty = h / 2 + fxNum(J.target.cy - f.cy) / sc;
+    const ix = Math.round(tx), iy = Math.round(ty);
+    targetOk = ix >= 0 && iy >= 0 && ix < w && iy < h && insideNear(ix, iy, 2) < 0.6;
+  }
+  if (targetOk && view.zoom < J.pickZoom * JOURNEY_RETARGET) return;
+
+  // New target: among the top 8 % of counts, those with open space around them; then the
+  // ones nearest the old target (a continuous path), or any of them after a pull-back.
+  const idx = [];
+  for (let i = 0; i < cand.length; i += 3) idx.push(i);
+  idx.sort((a, b) => cand[b] - cand[a]);
+  let top = idx.slice(0, Math.max(8, Math.floor(idx.length * 0.08)));
+  // (Both close by and wider: the smooth edge of a big black bulb is half inside at any scale
+  // and dull to fly along; filaments and small copies of the set are mostly open.)
+  const open = top.filter(i => insideNear(cand[i + 1], cand[i + 2], 4) < 0.3 && insideNear(cand[i + 1], cand[i + 2], 12) < 0.35);
+  if (open.length >= 3) top = open;
+  if (J.target) {
+    top.sort((a, b) => Math.hypot(cand[a + 1] - tx, cand[a + 2] - ty) - Math.hypot(cand[b + 1] - tx, cand[b + 2] - ty));
+    top = top.slice(0, Math.max(3, Math.ceil(top.length / 4)));
+  }
+  const pick = top[Math.floor(Math.random() * top.length)];
+  const ox = (cand[pick + 1] + 0.5 - w / 2) * sc, oy = (cand[pick + 2] + 0.5 - h / 2) * sc;
+  J.target = { cx: f.cx + fx(ox), cy: f.cy + fx(oy) };
+  J.pickZoom = view.zoom;
+  J.picks++;
 }
 
 // ─── Fly-to: smooth and efficient zooming and panning ───────────────────────
@@ -343,6 +515,10 @@ function init() {
   document.getElementById('brightness').value = renderer.brightness;
   document.getElementById('scrollMode').value = scrollMode;
   document.getElementById('animSpeed').value = Math.log10(ANIM_SPEED);
+  document.getElementById('flowSpeed').value = Math.log2(FLOW_SPEED);
+  setFlowSpeed(Math.log2(FLOW_SPEED));
+  toggleFlow(flowOn);
+  toggleDream(dreamOn);
   setAnimSpeed(Math.log10(ANIM_SPEED));
   readHash(false);
   setTimeout(() => renderer.warmUp(currentFormula), 500);
@@ -390,6 +566,15 @@ function frame(now) {
   }
 
   let active = updateMotion(k, dt);
+  if (updateJourney(now, dt)) active = true;
+  if (flowOn) renderer.flowPhase = (renderer.flowPhase + dt / 1000 * FLOW_RATE * FLOW_SPEED) % 2;
+  if (dreamOn) renderer.dreamTime = (renderer.dreamTime + dt / 1000) % 1e4;
+  // Ripples (palettes that don't wrap) fade in and out over ~0.8 s.
+  const ampTo = flowOn ? 1 : 0;
+  if (renderer.flowAmp !== ampTo) {
+    renderer.flowAmp = ampTo > renderer.flowAmp ? Math.min(1, renderer.flowAmp + dt / 800) : Math.max(0, renderer.flowAmp - dt / 800);
+    active = true;
+  }
 
   // Detect any change of what should be on screen.
   const maxIter = Math.round(getIterations());
@@ -418,7 +603,14 @@ function frame(now) {
     res = Math.round(res * 50) / 50;
   }
   const key = `${sig}@${res}${moving ? 'm' : ''}`;
-  if (key !== renderer.frontKey && key !== renderer.jobKey) {
+  // Infinite journey: keyframes at the current view, each finished before the next starts.
+  const keyframes = !!journey && !animPaused;
+  if (keyframes) {
+    if (!renderer.job) {
+      renderer.startJob(view, { res: journey.res, maxIter, formula: currentFormula, key: 'journey:' + ++journey.kfN, moving: true });
+      journey.kfStart = now;
+    }
+  } else if (key !== renderer.frontKey && key !== renderer.jobKey) {
     renderer.startJob(view, { res, maxIter, formula: currentFormula, key, moving });
   }
 
@@ -427,8 +619,9 @@ function frame(now) {
     // While moving, finish the (small) job now so every frame shows the current view.
     // Otherwise render as many rows as the budget allows (cost estimate from the last frame's counts).
     const j = renderer.job;
-    const rows = workBudget / (j.tw * renderer.estimatedIters(j.maxIter) * j.cost);
-    const done = renderer.work(moving ? Infinity : rows);
+    const rows = (keyframes ? moveBudget : workBudget) / (j.tw * renderer.estimatedIters(j.maxIter) * j.cost);
+    const done = renderer.work(moving && !keyframes ? Infinity : rows);
+    if (done && keyframes) journeyKeyframeDone(now);
     if (done && !renderer.front.moving) { timingJob = renderer.front; requestFrame(); }
   }
 
@@ -442,7 +635,10 @@ function frame(now) {
   if (!active && !moving) writeHash();
 
   if (active || moving || renderer.busy || renderer.colourEasing) requestFrame();
-  else lastFrameTime = 0;
+  else if (flowOn || dreamOn) {
+    // Only the colours move: ~30 frames a second is smooth enough and spares the battery.
+    if (!flowTimer) flowTimer = setTimeout(() => { flowTimer = null; requestFrame(); }, 30);
+  } else lastFrameTime = 0;
 }
 
 // Keyboard (joystick zoom, centre zoom, panning), inertia, smooth zoom and the fly-to.
@@ -985,15 +1181,19 @@ window.addEventListener('keydown', e => {
   keys.add(e.code);
   if (!e.repeat) {
     const key = e.key.toLowerCase();
+    if (hypnotic && (key === 'escape' || key === 'i')) { toggleHypnotic(false); return; }
+    if (key === 'i') { toggleHypnotic(true); return; }
     if (key === 'p') takeSnap();
     if (key === 'r') resetLocation();
     if (key === 'h') toggleNav();
     if (key === 'f') toggleFullscreen();
     if (key === 'j') toggleJulia();
     if (key === 'n') toggleNames();
-    if (key === 'e') toggleExplore();
+    if (key === 'e') { if (e.shiftKey) toggleJourney(); else toggleExplore(); }
     if (key === 'g') openGallery();
     if (key === 'c') clearOrbit();
+    if (key === 'l') toggleFlow();
+    if (key === 'v') toggleDream();
     if (e.code === 'Space' && animationRunning()) togglePause();
     if (key === 'escape') { stopAnimations(); if (showOrbit) clearOrbit(); }
     if (['KeyW', 'KeyS', 'Equal', 'Minus', 'NumpadAdd', 'NumpadSubtract'].includes(e.code)) {
@@ -1093,7 +1293,33 @@ function setPalette(name) {
   document.getElementById('colorSelect').value = name;
   renderer.setPalette(PALETTES[name] || PALETTES.original);
   renderer.stars = STARRY.has(name);
+  if (paletteFx(PALETTES[name]).flow) toggleFlow(true);  // living palettes flow by default
   requestFrame();
+}
+
+// Living colours switch (L) and its speed slider (log2 of the speed, -2..2).
+function toggleFlow(on) {
+  flowOn = typeof on === 'boolean' ? on : !flowOn;
+  localStorage.setItem('flow', flowOn ? '1' : '0');
+  document.getElementById('flowToggle').checked = flowOn;
+  document.getElementById('flowRow').hidden = !flowOn;
+  requestFrame();
+}
+
+// Dream style switch (V): soft glow, colour fringe, slow hue drift, haze and vignette.
+function toggleDream(on) {
+  dreamOn = typeof on === 'boolean' ? on : !dreamOn;
+  localStorage.setItem('dream', dreamOn ? '1' : '0');
+  document.getElementById('dreamToggle').checked = dreamOn;
+  renderer.dream = dreamOn;
+  if (!dreamOn) renderer.freeDream();
+  requestFrame();
+}
+
+function setFlowSpeed(v) {
+  FLOW_SPEED = Math.pow(2, +v);
+  localStorage.setItem('flowSpeed', FLOW_SPEED);
+  document.getElementById('flow-val').textContent = '×' + FLOW_SPEED.toFixed(FLOW_SPEED < 1 ? 2 : 1);
 }
 
 function resetLocation() {
@@ -1103,6 +1329,7 @@ function resetLocation() {
 
 // Fly to loc: {centerX, centerY, zoom, iteration?}; coordinates may be numbers, decimal strings or BigInt.
 function setActualLocation(loc) {
+  stopJourney();
   zoomAnim = null;
   flight = makeFlight(
     { cx: view.cx, cy: view.cy, zoom: view.zoom, iterFactor: ITER_FACTOR },
@@ -1150,6 +1377,81 @@ function setScrollMode(m) {
 function toggleFullscreen() {
   if (document.fullscreenElement) document.exitFullscreen();
   else if (document.documentElement.requestFullscreen) document.documentElement.requestFullscreen().catch(() => {});
+}
+
+// ─── Hypnotic mode ───────────────────────────────────────────────────────────
+// Full screen with every control hidden and the cursor gone; the fractal drifts on its own
+// (Infinite journey) with living colours. The screen is kept awake. Moving the pointer shows a
+// "Leave" button for a moment; Esc or I leaves and puts back what was on before. A drag or
+// zoom stops the journey as usual; it starts again after 8 s without input.
+let hypnotic = null;            // {flow, explore, fullscreen} as they were before, while on
+let hypnoWake = null;           // screen wake lock
+let hypnoHintTimer = 0;
+let hypnoLastInput = 0;         // last click, wheel or key: the journey resumes 8 s after it
+const HYPNO_RESUME_MS = 8000;
+
+function toggleHypnotic(on) {
+  on = typeof on === 'boolean' ? on : !hypnotic;
+  if (on === !!hypnotic) return;
+  if (on) {
+    hypnotic = { flow: flowOn, explore: !!explore, journey: !!journey, fullscreen: !!document.fullscreenElement };
+    if (galleryIsOpen()) closeGallery();
+    clearOrbit();
+    document.body.classList.add('hypnotic');
+    if (!flowOn) toggleFlow(true);
+    if (!journey) toggleJourney(true);
+    if (!document.fullscreenElement && document.documentElement.requestFullscreen) {
+      document.documentElement.requestFullscreen().catch(() => {});
+    }
+    hypnoWakeLock(true);
+    showHypnoHint(3500);
+    hypnotic.timer = setInterval(() => {
+      if (hypnotic && !journey && !explore && !flight && !zoomAnim && !panAnim && !animPaused &&
+          performance.now() - hypnoLastInput > HYPNO_RESUME_MS) toggleJourney(true);
+    }, 1000);
+  } else {
+    const was = hypnotic;
+    clearInterval(was.timer);
+    hypnotic = null;
+    document.body.classList.remove('hypnotic', 'hypno-awake');
+    if (!was.journey) stopJourney();
+    if (was.explore) toggleExplore(true);
+    if (!was.flow) toggleFlow(false);
+    if (!was.fullscreen && document.fullscreenElement) document.exitFullscreen().catch(() => {});
+    hypnoWakeLock(false);
+  }
+  requestFrame();
+}
+
+// Pointer moved: show the cursor and the Leave button for a moment.
+function showHypnoHint(ms = 2200) {
+  if (!hypnotic) return;
+  document.body.classList.add('hypno-awake');
+  clearTimeout(hypnoHintTimer);
+  hypnoHintTimer = setTimeout(() => document.body.classList.remove('hypno-awake'), ms);
+}
+
+async function hypnoWakeLock(on) {
+  try {
+    if (on && navigator.wakeLock && !hypnoWake) {
+      hypnoWake = await navigator.wakeLock.request('screen');
+      hypnoWake.addEventListener('release', () => { hypnoWake = null; });
+    } else if (!on && hypnoWake) {
+      await hypnoWake.release();
+      hypnoWake = null;
+    }
+  } catch (e) { /* not supported or not allowed: the screen may dim */ }
+}
+
+// The lock is dropped when the tab is hidden; take it again on return. Leaving full screen
+// that hypnotic mode entered (browser Esc) leaves hypnotic mode too.
+document.addEventListener('visibilitychange', () => { if (hypnotic && !document.hidden) hypnoWakeLock(true); });
+document.addEventListener('fullscreenchange', () => {
+  if (hypnotic && !hypnotic.fullscreen && !document.fullscreenElement) toggleHypnotic(false);
+});
+window.addEventListener('pointermove', () => showHypnoHint(), { passive: true });
+for (const ev of ['pointerdown', 'wheel', 'keydown']) {
+  window.addEventListener(ev, () => { hypnoLastInput = performance.now(); showHypnoHint(); }, { passive: true, capture: true });
 }
 
 function copyLink() {
@@ -1436,6 +1738,7 @@ async function renderImage({ w, h, aa = 1, widthC, maxIter, cancelled = () => fa
         octx2.putImageData(img, tx * To, ty * To, 0, 0, Math.min(To, w - tx * To), Math.min(To, h - ty * To));
       }
     }
+    if (renderer.dream && !renderer.dreamImage(out)) toast('Too big for the Dream style: saved without it', 4000);
     return out;
   } finally {
     renderer.freePoster();

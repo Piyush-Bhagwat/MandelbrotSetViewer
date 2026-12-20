@@ -24,6 +24,9 @@ uniform int uMaxIter;
 uniform float uGamma;    // brightness curve
 uniform float uBright;
 uniform sampler2D uPalette;
+uniform vec3 uInside;    // palette effects, as in the main view (without the flow)
+uniform float uBands;
+uniform int uCyclic;
 out vec4 fragColor;
 
 ${FSTEP_F32}
@@ -39,11 +42,13 @@ void main() {
       const float LOG_D = ${Math.log(FORMULA_DEGREE[formulaId] || 2).toFixed(7)};
       float v = float(n) + 1.0 - log(0.5 * log(m) / log(256.0)) / LOG_D;
       float t = pow(clamp(v / float(uMaxIter), 0.0, 1.0), uGamma);
-      fragColor = vec4(min(texture(uPalette, vec2((t * 255.0 + 0.5) / 256.0, 0.5)).rgb * uBright, vec3(1.0)), 1.0);
+      float s = (uBands > 1.0 ? sqrt(t) : t) * uBands;
+      float q = uCyclic == 1 ? fract(s) : 1.0 - abs(1.0 - mod(s, 2.0));
+      fragColor = vec4(min(texture(uPalette, vec2((q * 255.0 + 0.5) / 256.0, 0.5)).rgb * uBright, vec3(1.0)), 1.0);
       return;
     }
   }
-  fragColor = vec4(texture(uPalette, vec2(0.5 / 256.0, 0.5)).rgb, 1.0);
+  fragColor = vec4(uInside, 1.0);
 }`;
 
 class JuliaPreview {
@@ -122,7 +127,7 @@ class JuliaPreview {
     gl.attachShader(p, sh(gl.FRAGMENT_SHADER, JULIA_SRC(id)));
     gl.linkProgram(p);
     const u = {};
-    for (const n of ['uC', 'uHalf', 'uScale', 'uMaxIter', 'uGamma', 'uBright', 'uPalette']) u[n] = gl.getUniformLocation(p, n);
+    for (const n of ['uC', 'uHalf', 'uScale', 'uMaxIter', 'uGamma', 'uBright', 'uPalette', 'uInside', 'uBands', 'uCyclic']) u[n] = gl.getUniformLocation(p, n);
     const prog = { p, u };
     this.programs.set(id, prog);
     return prog;
@@ -159,6 +164,10 @@ class JuliaPreview {
     // Classic look (t = count / maxIter) bent by the same brightness setting as the main view.
     gl.uniform1f(u.uGamma, 1 / Math.pow(2, brightness + 0.5));
     gl.uniform1f(u.uBright, ESCAPED_BRIGHTNESS);
+    const fx = paletteFx(palette);
+    gl.uniform3f(u.uInside, fx.inside[0] / 255, fx.inside[1] / 255, fx.inside[2] / 255);
+    gl.uniform1f(u.uBands, fx.bands);
+    gl.uniform1i(u.uCyclic, fx.cyclic ? 1 : 0);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
   }
 }

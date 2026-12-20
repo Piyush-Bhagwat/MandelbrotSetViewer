@@ -646,6 +646,10 @@ select option {
   color: var(--muted);
 }
 
+.slider-row[hidden] {
+  display: none;
+}
+
 .slider-row label {
   white-space: nowrap;
 }
@@ -1485,4 +1489,80 @@ kbd {
   .formula {
     font-size: 16px;
   }
+}
+
+/* ── hypnotic mode: nothing but the fractal ───────────────────────────────── */
+body.hypnotic main,
+body.hypnotic #overlay,
+body.hypnotic #toast,
+body.hypnotic #progress,
+body.hypnotic #flightBar,
+body.hypnotic #orbitChip {
+  opacity: 0 !important;
+  pointer-events: none !important;
+  transition: opacity 0.8s;
+}
+
+body.hypnotic,
+body.hypnotic canvas {
+  cursor: none;
+}
+
+body.hypnotic.hypno-awake,
+body.hypnotic.hypno-awake canvas {
+  cursor: auto;
+}
+
+.hypno-exit {
+  position: fixed;
+  left: 50%;
+  bottom: calc(28px + var(--safe-b));
+  z-index: 40;
+  transform: translate(-50%, 10px);
+  padding: 9px 16px;
+  border-radius: 999px;
+  background: rgba(10, 10, 14, 0.55);
+  border: 0.5px solid rgba(255, 255, 255, 0.18);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  color: rgba(255, 255, 255, 0.85);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.4s, transform 0.4s;
+}
+
+.hypno-exit kbd {
+  margin-left: 6px;
+}
+
+body.hypnotic.hypno-awake .hypno-exit {
+  opacity: 1;
+  transform: translate(-50%, 0);
+  pointer-events: auto;
+}
+
+.mood-row {
+  margin-top: 8px;
+}
+
+.btn.hypno-btn {
+  background: linear-gradient(90deg, rgba(143, 134, 255, 0.18), rgba(255, 90, 200, 0.16), rgba(80, 220, 255, 0.16));
+}
+
+/* black veil: the infinite journey fades through it when it starts over */
+#veil {
+  position: fixed;
+  inset: 0;
+  z-index: 5;
+  background: #000;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 1.2s ease-in-out;
+}
+
+#veil.show {
+  opacity: 1;
 }

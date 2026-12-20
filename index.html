@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no, viewport-fit=cover">
   <title>Mandelbrot Explorer</title>
   <meta name="theme-color" content="#000000">
-  <link rel="stylesheet" type="text/css" href="style.css?v=32" />
+  <link rel="stylesheet" type="text/css" href="style.css?v=46" />
   <meta charset="utf-8" />
 </head>
 
@@ -178,7 +178,9 @@
     <button id="pauseBtn" onclick="togglePause()" title="Pause the fly-to (Space)">❚❚ Pause</button>
     <button onclick="stopAnimations()" title="Stop here (Esc)">■ Stop</button>
   </div>
+  <div id="veil"></div>
   <div id="toast" role="status"></div>
+  <button id="hypnoExit" class="hypno-exit" onclick="toggleHypnotic(false)">Leave hypnotic mode <kbd>Esc</kbd></button>
   <div id="orbitChip" class="chip" role="status">
     <span class="chip-dot"></span><span id="orbitInfo">Orbit</span>
     <button onclick="clearOrbit()" title="Clear the orbit (C or Esc)">Clear ×</button>
@@ -245,8 +247,22 @@
               <option value="synthwave">Synthwave</option>
               <option value="forest">Forest</option>
               <option value="space">Space ✦</option>
+              <option value="aurora">Aurora ∿ living</option>
+              <option value="psychedelic">Psychedelic ∿ living</option>
             </select>
           </div>
+          <label class="toggle-row" for="flowToggle" title="The colours flow slowly towards the set; the shapes stay still">
+            <span>Living colours <kbd>L</kbd></span>
+            <input type="checkbox" id="flowToggle" class="switch" onchange="toggleFlow(this.checked)">
+          </label>
+          <div class="slider-row" id="flowRow" hidden>
+            <label for="flowSpeed">Flow speed <span id="flow-val" class="hint">×1.0</span></label>
+            <input type="range" id="flowSpeed" min="-2" max="2" step="0.05" value="0" oninput="setFlowSpeed(this.value)">
+          </div>
+          <label class="toggle-row" for="dreamToggle" title="Soft glow, drifting hues and a vignette, like a dream">
+            <span>Dream style <kbd>V</kbd></span>
+            <input type="checkbox" id="dreamToggle" class="switch" onchange="toggleDream(this.checked)">
+          </label>
           <label class="toggle-row" for="juliaToggle">
             <span>Julia preview <kbd>J</kbd></span>
             <input type="checkbox" id="juliaToggle" class="switch" onchange="toggleJulia(this.checked)">
@@ -286,6 +302,10 @@
             <button class="btn" onclick="takeSnap()" title="Save a big image (P)">Save image</button>
             <button class="btn" onclick="muteAudio()" id="muteBtn">Music</button>
             <button class="btn explore-btn" id="exploreBtn" onclick="toggleExplore()" title="Fly slowly from one interesting place to the next (E)">✦ Auto explore</button>
+          </div>
+          <div class="btn-row two mood-row">
+            <button class="btn explore-btn" id="journeyBtn" onclick="toggleJourney()" title="Zoom on and on into detailed places, without stopping (Shift+E)">∞ Infinite journey</button>
+            <button class="btn hypno-btn" onclick="toggleHypnotic(true)" title="Full screen, no interface, the fractal drifts on its own (I; Esc leaves)">◉ Hypnotic mode</button>
           </div>
         </div>
 
@@ -328,10 +348,11 @@
             <div class="help-row"><span>Faster</span><span class="hint">hold <kbd>⇧</kbd></span></div>
             <div class="help-row"><span>Zoom out · stop</span><span class="hint"><kbd>R</kbd> · <kbd>Esc</kbd></span></div>
             <div class="help-row"><span>Pause / resume a fly-to</span><span class="hint"><kbd>Space</kbd></span></div>
-            <div class="help-row"><span>Gallery · auto explore</span><span class="hint"><kbd>G</kbd> <kbd>E</kbd></span></div>
+            <div class="help-row"><span>Gallery · auto explore · journey</span><span class="hint"><kbd>G</kbd> <kbd>E</kbd> <kbd>⇧</kbd>+<kbd>E</kbd></span></div>
             <div class="help-row"><span>Panel · full screen · save image</span><span class="hint"><kbd>H</kbd> <kbd>F</kbd> <kbd>P</kbd></span></div>
             <div class="help-row"><span>Julia preview · clear orbit</span><span class="hint"><kbd>J</kbd> <kbd>C</kbd></span></div>
             <div class="help-row"><span>Spot names (click one to fly there)</span><span class="hint"><kbd>N</kbd></span></div>
+            <div class="help-row"><span>Living colours · dream · hypnotic</span><span class="hint"><kbd>L</kbd> <kbd>V</kbd> <kbd>I</kbd></span></div>
           </div>
           <div class="help-group">
             <div class="help-title">Touch</div>
@@ -371,16 +392,16 @@
 
   <audio id="stay" src="./STAY.mp3" loop></audio>
 
-  <script src="formulas.js?v=32"></script>
-  <script src="palettes.js?v=32"></script>
-  <script src="data.js?v=32"></script>
-  <script src="controls.js?v=32"></script>
-  <script src="spots.js?v=32"></script>
-  <script src="bigfixed.js?v=32"></script>
-  <script src="renderer.js?v=32"></script>
-  <script src="julia.js?v=32"></script>
-  <script src="app.js?v=32"></script>
-  <script type="module" src="cloud.js?v=32"></script>
+  <script src="formulas.js?v=46"></script>
+  <script src="palettes.js?v=46"></script>
+  <script src="data.js?v=46"></script>
+  <script src="controls.js?v=46"></script>
+  <script src="spots.js?v=46"></script>
+  <script src="bigfixed.js?v=46"></script>
+  <script src="renderer.js?v=46"></script>
+  <script src="julia.js?v=46"></script>
+  <script src="app.js?v=46"></script>
+  <script type="module" src="cloud.js?v=46"></script>
 </body>
 
 </html>

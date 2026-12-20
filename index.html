@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no, viewport-fit=cover">
   <title>Mandelbrot Explorer</title>
   <meta name="theme-color" content="#000000">
-  <link rel="stylesheet" type="text/css" href="style.css?v=26" />
+  <link rel="stylesheet" type="text/css" href="style.css?v=32" />
   <meta charset="utf-8" />
 </head>
 
@@ -68,6 +68,44 @@
           <button type="submit" class="btn go" id="posterGo">Render &amp; save</button>
         </div>
       </form>
+    </div>
+  </div>
+
+  <div id="galleryModal" class="modal" onclick="if (event.target === this) closeGallery()">
+    <div class="modal-content gallery-page">
+      <div class="modal-header">
+        <h3>Gallery</h3>
+        <button class="close-btn" onclick="closeGallery()" aria-label="Close">×</button>
+      </div>
+      <div class="gallery-bar">
+        <div class="tabs" id="galleryTabs" role="tablist">
+          <button class="tab" role="tab" data-tab="mine" onclick="setGalleryTab('mine')">My spots <span class="tab-count" id="galleryMineCount"></span></button>
+          <button class="tab" role="tab" data-tab="featured" onclick="setGalleryTab('featured')">Featured</button>
+          <button class="tab" role="tab" data-tab="public" onclick="setGalleryTab('public')">Explore</button>
+        </div>
+        <select id="galleryFormula" aria-label="Formula" onchange="setGalleryFormula(this.value); this.blur()">
+          <option value="">All formulas</option>
+          <option value="mandelbrot">Mandelbrot</option>
+          <option value="burning">Burning Ship</option>
+          <option value="tricorn">Tricorn</option>
+          <option value="omlet">Omlet</option>
+          <option value="power3">Power 3</option>
+          <option value="power4">Power 4</option>
+          <option value="power5">Power 5</option>
+          <option value="celtic">Celtic</option>
+          <option value="buffalo">Buffalo</option>
+          <option value="perpendicular">Perpendicular</option>
+          <option value="linear">Linear Term</option>
+        </select>
+        <label class="gallery-switch" title="Flying to a spot also switches to the colours it was saved with">
+          <input type="checkbox" id="spotColours" class="switch" onchange="setSpotColours(this.checked)">
+          <span>Their colours</span>
+        </label>
+      </div>
+      <p class="hint gallery-note" id="galleryNote"></p>
+      <ul class="spot-grid" id="galleryList"></ul>
+      <p class="hint gallery-msg" id="galleryMsg"></p>
+      <button class="btn gallery-more" id="galleryMore" onclick="loadExplore(false)" hidden>Load more</button>
     </div>
   </div>
 
@@ -233,18 +271,22 @@
           </div>
         </div>
 
+        <div class="section account" id="account"></div>
+
         <div class="section">
-          <label class="section-label" for="gallery">Gallery</label>
-          <div class="go-row">
-            <select id="gallery"></select>
-            <button class="btn go" onclick="setLocation()">Fly →</button>
+          <div class="section-label">Gallery</div>
+          <div class="btn-row two gallery-row">
+            <button class="btn go" onclick="openGallery()" title="Your spots, featured spots and what others published (G)">▦ Open gallery</button>
+            <button class="btn" onclick="saveLocation()" title="Save this view to your spots">＋ Save spot</button>
           </div>
+        </div>
+
+        <div class="section">
           <div class="btn-row">
-            <button class="btn" id="save" onclick="saveLocation()">Save spot</button>
             <button class="btn" onclick="takeSnap()" title="Save a big image (P)">Save image</button>
             <button class="btn" onclick="muteAudio()" id="muteBtn">Music</button>
+            <button class="btn explore-btn" id="exploreBtn" onclick="toggleExplore()" title="Fly slowly from one interesting place to the next (E)">✦ Auto explore</button>
           </div>
-          <button class="btn explore-btn" id="exploreBtn" onclick="toggleExplore()" title="Fly slowly from one interesting place to the next (E)">✦ Auto explore</button>
         </div>
 
         <details class="section help" id="gotoBox" ontoggle="if (this.open) fillGoto()">
@@ -286,7 +328,7 @@
             <div class="help-row"><span>Faster</span><span class="hint">hold <kbd>⇧</kbd></span></div>
             <div class="help-row"><span>Zoom out · stop</span><span class="hint"><kbd>R</kbd> · <kbd>Esc</kbd></span></div>
             <div class="help-row"><span>Pause / resume a fly-to</span><span class="hint"><kbd>Space</kbd></span></div>
-            <div class="help-row"><span>Auto explore</span><span class="hint"><kbd>E</kbd></span></div>
+            <div class="help-row"><span>Gallery · auto explore</span><span class="hint"><kbd>G</kbd> <kbd>E</kbd></span></div>
             <div class="help-row"><span>Panel · full screen · save image</span><span class="hint"><kbd>H</kbd> <kbd>F</kbd> <kbd>P</kbd></span></div>
             <div class="help-row"><span>Julia preview · clear orbit</span><span class="hint"><kbd>J</kbd> <kbd>C</kbd></span></div>
             <div class="help-row"><span>Spot names (click one to fly there)</span><span class="hint"><kbd>N</kbd></span></div>
@@ -329,14 +371,16 @@
 
   <audio id="stay" src="./STAY.mp3" loop></audio>
 
-  <script src="formulas.js?v=26"></script>
-  <script src="palettes.js?v=26"></script>
-  <script src="data.js?v=26"></script>
-  <script src="controls.js?v=26"></script>
-  <script src="bigfixed.js?v=26"></script>
-  <script src="renderer.js?v=26"></script>
-  <script src="julia.js?v=26"></script>
-  <script src="app.js?v=26"></script>
+  <script src="formulas.js?v=32"></script>
+  <script src="palettes.js?v=32"></script>
+  <script src="data.js?v=32"></script>
+  <script src="controls.js?v=32"></script>
+  <script src="spots.js?v=32"></script>
+  <script src="bigfixed.js?v=32"></script>
+  <script src="renderer.js?v=32"></script>
+  <script src="julia.js?v=32"></script>
+  <script src="app.js?v=32"></script>
+  <script type="module" src="cloud.js?v=32"></script>
 </body>
 
 </html>

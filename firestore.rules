@@ -1,0 +1,46 @@
+rules_version = '2';
+// Rules for the Mandelbrot Explorer's spots. Paste into Firebase console → Firestore →
+// Rules, or deploy with `firebase deploy --only firestore` (see firebase.json).
+// Only the `spots` collection is opened; everything else stays closed.
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /spots/{spotId} {
+      function signedIn() { return request.auth != null; }
+      function owns(data) { return signedIn() && data.ownerUid == request.auth.uid; }
+
+      function validSpot(d) {
+        return d.keys().hasOnly(['ownerUid', 'ownerName', 'name', 'formula', 'zoom', 'centerX',
+                                 'centerY', 'iteration', 'detail', 'palette', 'public', 'createdAt',
+                                 'updatedAt', 'thumb'])
+          && d.keys().hasAll(['ownerUid', 'ownerName', 'name', 'formula', 'zoom', 'centerX',
+                              'centerY', 'iteration', 'public', 'createdAt', 'updatedAt'])
+          && d.ownerName is string && d.ownerName.size() <= 80
+          && d.name is string && d.name.size() > 0 && d.name.size() <= 60
+          && d.formula in ['mandelbrot', 'burning', 'tricorn', 'power3', 'perpendicular', 'omlet',
+                           'linear', 'power4', 'power5', 'celtic', 'buffalo']
+          && d.zoom is number && d.zoom > 0 && d.zoom <= math.pow(10, 32)
+          && d.centerX is string && d.centerX.size() > 0 && d.centerX.size() <= 400
+          && d.centerY is string && d.centerY.size() > 0 && d.centerY.size() <= 400
+          && d.iteration is int && d.iteration > 0 && d.iteration <= 1000000
+          && d.public is bool
+          && (!('detail' in d) || (d.detail is number && d.detail >= 0.5 && d.detail <= 8))
+          && (!('palette' in d) || (d.palette is string && d.palette.size() <= 20))
+          // picture for Explore: an image in this app's Cloudinary account (see firebase-config.js)
+          && (!('thumb' in d) || (d.thumb is string && d.thumb.size() <= 300
+              && d.thumb.matches('https://res[.]cloudinary[.]com/dsdqo228u/image/upload/.+')));
+      }
+
+      allow read: if resource.data.public == true || owns(resource.data);
+      allow create: if owns(request.resource.data)
+        && validSpot(request.resource.data)
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time;
+      allow update: if owns(resource.data)
+        && request.resource.data.ownerUid == resource.data.ownerUid
+        && request.resource.data.createdAt == resource.data.createdAt
+        && request.resource.data.updatedAt == request.time
+        && validSpot(request.resource.data);
+      allow delete: if owns(resource.data);
+    }
+  }
+}

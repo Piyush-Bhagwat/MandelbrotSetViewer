@@ -111,9 +111,13 @@ function getIterations() {
   return autoIterations(view.zoom) * ITER_FACTOR;
 }
 
-// Iteration multiplier for a saved location: honours its `iteration` only when it is
-// higher than automatic, and scales with zoom afterwards so there is no sudden jump.
+// Iteration multiplier (the Detail slider) for a saved location. Spots saved since
+// 2026-12-20 store it as `detail` and get exactly that back. Older spots and the built-ins
+// only have `iteration`: it is honoured only when higher than automatic, and scales with zoom
+// afterwards so there is no sudden jump.
+const DETAIL_MIN = 0.5, DETAIL_MAX = 8;   // the Detail slider's range (2^-1 .. 2^3)
 function iterFactorFor(loc) {
+  if (loc && Number(loc.detail) > 0) return Math.min(DETAIL_MAX, Math.max(DETAIL_MIN, Number(loc.detail)));
   if (!loc || !loc.iteration || !loc.zoom) return 1;
   return Math.max(1, loc.iteration / autoIterations(loc.zoom));
 }
@@ -727,8 +731,10 @@ function updateProgress(now) {
 // ─── Shareable link (URL hash) ───────────────────────────────────────────────
 function hashFor() {
   const loc = getLocation();
-  let h = `f=${currentFormula}&z=${loc.zoom.toPrecision(6)}&x=${loc.centerX}&y=${loc.centerY}`;
+  // No '+' in the zoom ("1.2e+8"): URLSearchParams would read it as a space.
+  let h = `f=${currentFormula}&z=${loc.zoom.toPrecision(6).replace('e+', 'e')}&x=${loc.centerX}&y=${loc.centerY}`;
   if (Math.abs(ITER_FACTOR - 1) > 0.01) h += `&d=${ITER_FACTOR.toFixed(2)}`;
+  h += `&p=${currentColor}`;
   return '#' + h;
 }
 
@@ -744,13 +750,16 @@ function writeHash() {
 function readHash(fly) {
   if (location.hash === lastHash) return;
   const q = new URLSearchParams(location.hash.slice(1));
+  if (q.has('spot')) { lastHash = location.hash; openSpotLink(q.get('spot')); return; } // spots.js
   if (!q.has('x') || !q.has('y') || !q.has('z')) return;
+  const p = q.get('p');                                // the sharer's colours
+  if (p && PALETTES[p] && p !== currentColor) setPalette(p);
   const f = q.get('f');
   if (f && FORMULA_IDS[f] !== undefined && f !== currentFormula) {
     document.getElementById('formulaSelect').value = f;
     setFormula(f);
   }
-  const loc = { centerX: q.get('x'), centerY: q.get('y'), zoom: +q.get('z') || 1 };
+  const loc = { centerX: q.get('x'), centerY: q.get('y'), zoom: +q.get('z').replace(' ', '+') || 1 }; // old links: 'e+'
   const d = +q.get('d') || 1;
   try {
     if (fly) {
@@ -865,7 +874,6 @@ function endPointer(e) {
     // A click on a spot's name flies there.
     const hit = nameAt(cc.x, cc.y);
     if (hit) {
-      if ([...gallery.options].some(o => o.value === hit.loc.name)) gallery.value = hit.loc.name;
       lastClickScreen = null;
       setActualLocation(hit.loc);
       return;
@@ -967,6 +975,10 @@ window.addEventListener('keydown', e => {
     if (e.key === 'Escape') closePoster();             // cancels a running render too
     return;                                            // no view shortcuts behind the dialog
   }
+  if (galleryIsOpen()) {
+    if (e.key === 'Escape' && !closeSpotMenu()) closeGallery();
+    return;
+  }
   if (typingInForm(e)) return;
   if (e.code.startsWith('Arrow') || e.code === 'Space') e.preventDefault();
   if (e.ctrlKey || e.metaKey || e.altKey) return;   // leave browser shortcuts alone
@@ -980,6 +992,7 @@ window.addEventListener('keydown', e => {
     if (key === 'j') toggleJulia();
     if (key === 'n') toggleNames();
     if (key === 'e') toggleExplore();
+    if (key === 'g') openGallery();
     if (key === 'c') clearOrbit();
     if (e.code === 'Space' && animationRunning()) togglePause();
     if (key === 'escape') { stopAnimations(); if (showOrbit) clearOrbit(); }
@@ -1070,12 +1083,14 @@ function setFormula(name) {
   currentFormula = name;
   view.zoom = clampZoom(view.zoom); // abs-based formulas can't go as deep
   if (renderer) renderer.warmUp(name);
-  rebuildGallery();
+  refreshGallery();
   requestFrame();
 }
 
 function setPalette(name) {
+  if (!PALETTES[name]) return;
   currentColor = name;
+  document.getElementById('colorSelect').value = name;
   renderer.setPalette(PALETTES[name] || PALETTES.original);
   renderer.stars = STARRY.has(name);
   requestFrame();
@@ -1097,12 +1112,6 @@ function setActualLocation(loc) {
       iterFactor: iterFactorFor(loc),
     });
   requestFrame();
-}
-
-// Fly from wherever we are to the selected gallery spot (no jump back to the start first).
-function setLocation() {
-  const loc = locations.find(l => l.name === gallery.value);
-  if (loc) setActualLocation(loc);
 }
 
 function goHome() {
@@ -1145,12 +1154,15 @@ function toggleFullscreen() {
 
 function copyLink() {
   writeHash();
-  const url = location.href;
-  const done = () => toast('Link copied');
+  copyText(location.href, 'Link copied');
+}
+
+function copyText(text, message) {
+  const done = () => toast(message);
   if (navigator.clipboard && navigator.clipboard.writeText) {
-    navigator.clipboard.writeText(url).then(done, () => prompt('Copy this link:', url));
+    navigator.clipboard.writeText(text).then(done, () => prompt('Copy this link:', text));
   } else {
-    prompt('Copy this link:', url);
+    prompt('Copy this link:', text);
   }
 }
 
@@ -1224,6 +1236,7 @@ function getLocation() {
     centerX: fxToString(view.cx, digits),
     centerY: fxToString(view.cy, digits),
     iteration: Math.round(getIterations()),
+    detail: Math.round(ITER_FACTOR * 1000) / 1000,   // the Detail slider's multiplier
   };
 }
 
@@ -1318,10 +1331,8 @@ async function renderPoster() {
     aa: String(s.aa), detail: String(s.detail), format: s.format,
   }));
   const run = posterRun = { cancel: false };
-  const cancelled = () => run.cancel;
   stopAnimations();
   stopExplore();
-  posterBusy = true;
   posterEl('posterGo').disabled = true;
   posterEl('posterProgress').classList.add('show');
   const bar = posterEl('posterBar'), label = posterEl('posterLabel');
@@ -1329,61 +1340,18 @@ async function renderPoster() {
   try {
     // Frame: everything on screen, extended on the axis where the shapes differ.
     const screenW = 4 / view.zoom, screenH = screenW * renderer.H / renderer.W;
-    const widthC = Math.max(screenW, screenH * s.w / s.h);
-    const ss = s.aa, IW = s.w * ss, IH = s.h * ss;
-    const step = widthC / IW;
-    const zoom = 4 / widthC;
-    const maxIter = getIterations() * s.detail;
-    const starDpr = renderer.dpr * (4 / (view.zoom * renderer.W)) / step;
-    const T = ss * Math.floor(1024 / ss), To = T / ss;
-    const nx = Math.ceil(IW / T), ny = Math.ceil(IH / T), total = nx * ny;
-    renderer.posterTarget(T);
+    const out = await renderImage({
+      w: s.w, h: s.h, aa: s.aa,
+      widthC: Math.max(screenW, screenH * s.w / s.h),
+      maxIter: getIterations() * s.detail,
+      cancelled: () => run.cancel,
+      onProgress: (frac, tile, total) => {
+        label.textContent = `Rendering tile ${tile} of ${total}…`;
+        bar.style.transform = `scaleX(${frac})`;
+      },
+    });
 
-    const out = document.createElement('canvas');
-    out.width = s.w; out.height = s.h;
-    const octx2 = out.getContext('2d');
-    const img = octx2.createImageData(To, To);
-    const inv = 1 / (ss * ss);
-    let budget = workBudget;
-
-    for (let ty = 0; ty < ny && !run.cancel; ty++) {
-      for (let tx = 0; tx < nx && !run.cancel; tx++) {
-        const done = ty * nx + tx;
-        label.textContent = `Rendering tile ${done + 1} of ${total}…`;
-        const dx = (tx * T + T / 2 - IW / 2) * step, dy = (ty * T + T / 2 - IH / 2) * step;
-        const j = renderer.posterJob({ cx: view.cx + fx(dx), cy: view.cy + fx(dy), zoom, step, T, maxIter, formula: currentFormula });
-        await renderer.ensureReference(j, cancelled);
-        // Rows in chunks sized to keep each GPU submission short (no freezes, no driver reset).
-        for (let y = 0; y < T && !run.cancel;) {
-          const n = Math.max(1, Math.min(T - y, Math.round(budget / (T * renderer.estimatedIters(maxIter) * j.cost))));
-          const t0 = performance.now();
-          renderer.posterRows(j, y, n);
-          y += n;
-          await nextFrame();
-          const dt = performance.now() - t0;
-          budget = dt > 40 ? budget * Math.max(0.4, 25 / dt) : dt < 22 ? budget * 1.2 : budget;
-          bar.style.transform = `scaleX(${(done + y / T) / total})`;
-        }
-        if (run.cancel) break;
-        // Colour, read back, average ss×ss blocks (and flip: GL rows are bottom-up).
-        const buf = renderer.posterColour(j, starDpr);
-        const d = img.data;
-        for (let oy = 0; oy < To; oy++) {
-          for (let ox = 0; ox < To; ox++) {
-            let r = 0, g = 0, b = 0;
-            for (let sy = 0; sy < ss; sy++) {
-              let i = ((T - 1 - (oy * ss + sy)) * T + ox * ss) * 4;
-              for (let sx = 0; sx < ss; sx++, i += 4) { r += buf[i]; g += buf[i + 1]; b += buf[i + 2]; }
-            }
-            const o = (oy * To + ox) * 4;
-            d[o] = r * inv; d[o + 1] = g * inv; d[o + 2] = b * inv; d[o + 3] = 255;
-          }
-        }
-        octx2.putImageData(img, tx * To, ty * To, 0, 0, Math.min(To, s.w - tx * To), Math.min(To, s.h - ty * To));
-      }
-    }
-
-    if (!run.cancel) {
+    if (out) {
       label.textContent = 'Saving…';
       await nextFrame();
       const type = s.format === 'jpeg' ? 'image/jpeg' : 'image/png';
@@ -1400,14 +1368,87 @@ async function renderPoster() {
     console.error(e);
     toast('Could not save the image: ' + e.message, 4000);
   } finally {
-    renderer.freePoster();
     posterRun = null;
-    posterBusy = false;
     posterEl('posterProgress').classList.remove('show');
     posterEl('posterModal').classList.remove('show');
     bar.style.transform = 'scaleX(0)';
+  }
+}
+
+// Render the current view (centre, formula, palette, colour mapping, stars) off-screen into
+// a w × h canvas covering widthC complex units across, with aa × aa samples per pixel.
+// Tiles of ≤ 1024², GPU work in budgeted chunks with a frame between them; the frame loop
+// stands still meanwhile (posterBusy). Returns the canvas, or null if cancelled() turned true.
+// Used by Save image and by the Explore thumbnails (spots.js).
+async function renderImage({ w, h, aa = 1, widthC, maxIter, cancelled = () => false, onProgress = () => {} }) {
+  if (posterBusy) throw new Error('another image is rendering');
+  posterBusy = true;
+  try {
+    const ss = aa, IW = w * ss, IH = h * ss;
+    const step = widthC / IW;
+    const zoom = 4 / widthC;
+    const starDpr = renderer.dpr * (4 / (view.zoom * renderer.W)) / step;
+    const T = ss * Math.floor(1024 / ss), To = T / ss;
+    const nx = Math.ceil(IW / T), ny = Math.ceil(IH / T), total = nx * ny;
+    renderer.posterTarget(T);
+
+    const out = document.createElement('canvas');
+    out.width = w; out.height = h;
+    const octx2 = out.getContext('2d');
+    const img = octx2.createImageData(To, To);
+    const inv = 1 / (ss * ss);
+    let budget = workBudget;
+
+    for (let ty = 0; ty < ny; ty++) {
+      for (let tx = 0; tx < nx; tx++) {
+        if (cancelled()) return null;
+        const done = ty * nx + tx;
+        onProgress(done / total, done + 1, total);
+        const dx = (tx * T + T / 2 - IW / 2) * step, dy = (ty * T + T / 2 - IH / 2) * step;
+        const j = renderer.posterJob({ cx: view.cx + fx(dx), cy: view.cy + fx(dy), zoom, step, T, maxIter, formula: currentFormula });
+        await renderer.ensureReference(j, cancelled);
+        // Rows in chunks sized to keep each GPU submission short (no freezes, no driver reset).
+        for (let y = 0; y < T;) {
+          if (cancelled()) return null;
+          const n = Math.max(1, Math.min(T - y, Math.round(budget / (T * renderer.estimatedIters(maxIter) * j.cost))));
+          const t0 = performance.now();
+          renderer.posterRows(j, y, n);
+          y += n;
+          await nextFrame();
+          const dt = performance.now() - t0;
+          budget = dt > 40 ? budget * Math.max(0.4, 25 / dt) : dt < 22 ? budget * 1.2 : budget;
+          onProgress((done + y / T) / total, done + 1, total);
+        }
+        // Colour, read back, average ss×ss blocks (and flip: GL rows are bottom-up).
+        const buf = renderer.posterColour(j, starDpr);
+        const d = img.data;
+        for (let oy = 0; oy < To; oy++) {
+          for (let ox = 0; ox < To; ox++) {
+            let r = 0, g = 0, b = 0;
+            for (let sy = 0; sy < ss; sy++) {
+              let i = ((T - 1 - (oy * ss + sy)) * T + ox * ss) * 4;
+              for (let sx = 0; sx < ss; sx++, i += 4) { r += buf[i]; g += buf[i + 1]; b += buf[i + 2]; }
+            }
+            const o = (oy * To + ox) * 4;
+            d[o] = r * inv; d[o + 1] = g * inv; d[o + 2] = b * inv; d[o + 3] = 255;
+          }
+        }
+        octx2.putImageData(img, tx * To, ty * To, 0, 0, Math.min(To, w - tx * To), Math.min(To, h - ty * To));
+      }
+    }
+    return out;
+  } finally {
+    renderer.freePoster();
+    posterBusy = false;
     requestFrame();
   }
+}
+
+// Has the view settled at full resolution (no animation, no render in progress)?
+function viewSettled() {
+  const f = renderer.front;
+  return !flight && !zoomAnim && !panAnim && !renderer.busy && !renderer.waitingForReference &&
+    !!f && !f.moving && performance.now() - lastViewChange > 400;
 }
 
 init();

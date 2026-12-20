@@ -4,18 +4,70 @@ Read this before starting any task. Log every change here (see the rules in [CLA
 
 ## Current status
 
-- GPU rendering with WebGL2 (no libraries), smooth colouring, 11 formulas, 8 palettes (Space with stars is the default), gallery of presets, save to `localStorage`.
+- GPU rendering with WebGL2, smooth colouring, 11 formulas, 8 palettes (Space with stars is the default), gallery of presets.
+- Spots: Google sign-in with Firebase; saved spots go to Firestore when signed in (localStorage when not), can be published to the Explore list; local spots are moved to the account on sign-in. Gallery window with pictures (Cloudinary), Detail and colours saved with spots, links to spots. All 2026-12-20 work is committed and pushed to `main`.
 - Phases 0, 1, 2 and the main part of 4 are on `main` and pushed, including the 2026-12-19 work (name fade, 4 formulas, Save image, Auto explore; commit 6a4e264).
 - Owner decisions (2026-12-18): deep zoom target is ~1e30; Phase 3 (deeper) not needed for now; keep the axes and zoom definition; Animation slider stays logarithmic.
 
 ## Next up
 
+- **Owner, Firebase console (project `chatapp-6853b`, or a new one: then replace `firebase-config.js` and `.firebaserc`):** Authentication → Sign-in method → enable Google; Authentication → Settings → Authorized domains: add the site's domain (localhost is there by default); Firestore → Rules: paste `firestore.rules`; Firestore → Indexes: create the two in `firestore.indexes.json` (or click the link the console prints when Explore first loads). Or `firebase deploy --only firestore` with the CLI.
+- Then test sign-in, saving, publishing and the move of local spots with a real Google account.
+- Owner: rotate the Cloudinary API secret (it was pasted in chat; it is not in the repo). Re-deploy `firestore.rules` (the `thumb` rule changed). Check the `mandelbrotViewer` preset's limits (formats jpg, max size ~200 KB, folder).
+- Later: reporting/moderation; deleting Cloudinary pictures of deleted spots (needs a server function with the secret).
 - Owner to try Save image and Auto explore in their own browser and on a phone.
 - Possible: better gallery spots for Power 5, Celtic and Buffalo (only overviews so far); palette editor; recording an auto explore as video.
 
 ## Change log
 
 Newest first. Format: date – what and why – files – open points.
+
+### 2026-12-20 – Gallery: their colours, retake / replace, links to spots
+- Owner picked items 2–4 from the gallery review (1 moderation and 5–12 left for later: likes/popular sort, author pages, search, live sync, published names on the fractal, picture clean-up, keyboard/screen-reader support, stale author names).
+- **Their colours:** a switch in the Gallery window (on by default, remembered). Flying to a spot that was saved with a palette switches to it, so the view matches its picture. Built-ins have no palette and keep yours.
+- **Retake picture / Replace with current view** in a new ⋯ menu on your own cards (Delete moved there too; the row is now Publish · Rename · ⋯). Retake flies there and makes a new picture; Replace asks, then moves the spot to the current view (formula, place, zoom, Detail, colours) and retakes the picture. `cloud.update` now changes any spot field given.
+- **Links to spots:** 🔗 on every card copies a link. Published spots: `#spot=<id>`, which opens for anyone, flies there in the spot's colours and shows "“name” by author" (new `cloud.getSpot`); private, local and built-in spots: a view link. View links (also the panel's copy link and the address bar) now carry the palette (`&p=`), and opening one switches to it.
+- Checked in the built-in browser: switch on/off (Lava spot from Ocean: switches only when on; remembered); 🔗 copies `#f=…&p=lava`; opening a view link while open flies there with palette and Detail ×2; `#spot=` with an unknown id → "That spot is private or was deleted"; Replace moved a spot to zoom 4000 in Synthwave, new picture, its name on the fractal moved too; Retake made a new picture (Pastel) and closed the window; ⋯ menu opens, Esc closes the menu first, then the window; no console errors.
+- Not checked: a real `#spot=` link to a published spot and Retake/Replace on cloud spots (needs sign-in); the ⋯ menu on a phone.
+- Files: `spots.js`, `app.js` (`copyText`, `setPalette` syncs the select, links carry `p`, `#spot` links, Esc), `cloud.js` (`update`, `getSpot`), `index.html`, `style.css` (cache version 32), `CLAUDE.md`, `progress.md`.
+
+### 2026-12-20 – Spots remember the Detail setting
+- Owner asked: save the Detail multiplier with spots. New field `detail` (the slider's ×0.5–×8), saved with every spot (local and Firestore) and restored exactly when flying there, also below ×1 (before, only an `iteration` count was kept, and it could only raise Detail, never lower it). Older spots and built-ins without `detail` behave as before. Gallery cards show "detail ×2.8" when it isn't ×1.
+- Rules: `detail` allowed (number 0.5–8). **Owner: deploy `firestore.rules` again**, or saving a spot while signed in fails (the old rules reject the new field).
+- Checked in the built-in browser: two spots saved at ×2.83 and ×0.5; after Home (×1) flying to each restores ×2.828 (slider and label too) and ×0.5; an old-style spot still gives ×1; card labels. Not checked signed in.
+- Files: `app.js` (`getLocation`, `iterFactorFor`, `DETAIL_MIN/MAX`), `cloud.js`, `spots.js`, `firestore.rules`, `index.html`/`renderer.js` (cache version 31), `CLAUDE.md`, `progress.md`.
+
+### 2026-12-20 – Gallery window replaces the dropdown
+- Owner asked: replace the gallery dropdown with the new picture gallery, showing the user's saved spots and the built-in ones; the panel's Gallery section is only "Open gallery" and "Save spot".
+- **Gallery window** (`#galleryModal`, `G` or "▦ Open gallery"): tabs **My spots** (Publish / Rename / Delete on each card, "Public" badge), **Featured** (the built-ins) and **Explore** (published spots; replaces the separate Explore window and the "Explore spots" button). Formula filter for all tabs; cards fly there on click (switching formula). The dropdown, the Fly button and the Publish/Rename/Delete row under it are gone; Save image, Music and Auto explore moved to their own row below.
+- **Pictures for every spot:** saving now makes the picture right away once the view is sharp (cloud: Cloudinary; signed out: a 320 × 180 JPEG data URL in localStorage, ~6 KB, uploaded when the spots move to an account). If the view moves away first, Publish makes it later (as before).
+- **Built-in pictures:** `thumbs/` holds 51 JPEGs (480 × 270, 2 × 2 smoothing, Space palette, the spot's own iterations; 644 KB in all), rendered once in the built-in browser by jumping to each spot, waiting for a sharp view and `renderImage`, then posting them to a throwaway local receiver that wrote the files. Names are `[<formula>-]<slug>.jpg` because "Blackhole" and "Wormhole" exist for both Mandelbrot and Power 3.
+- **Fix: links to deep views lost their zoom.** The link wrote the zoom as `1.86911e+8`, and URLSearchParams reads `+` as a space, so the link opened at zoom 1. Now written as `1.86911e8`; old links with `e+` are still read correctly. (Bug from 2026-12-18.)
+- Checked in the built-in browser: save while signed out → picture stored (5.6 KB data URL) and card shown; Rename from the card; Featured shows 51 cards with pictures, no broken ones; formula filter (Power 3 → Blackhole, Wormhole); clicking a card closes the window, switches formula and flies; `G` opens, Esc closes; Explore tab loads (index works now: no error, nothing published yet); panel and phone layout (2 columns); old `e+` link opens at 1.87e8; no new console errors.
+- Not checked: My spots / Publish while signed in after this change (needs a Google account); moving local spots with pictures to an account.
+- Files: `spots.js` (rewritten), `index.html`, `style.css`, `app.js`, `controls.js`, `cloud.js`, `thumbs/` (new, 51 files), `renderer.js` (cache version 30), `CLAUDE.md`, `progress.md`.
+
+### 2026-12-20 – Pictures in Explore (Cloudinary)
+- Owner set up Cloudinary (cloud `dsdqo228u`, unsigned upload preset `mandelbrotViewer`) and asked for the thumbnails. The API secret the owner pasted is **not** used or stored anywhere: unsigned uploads need only the cloud and preset names (`cloudinaryConfig` in `firebase-config.js`).
+- The first Publish of a spot makes its picture: flies there if the view isn't at the spot, waits until it's sharp, renders 640 × 360 with 2 × 2 smoothing in the current palette (about 20 KB JPEG), uploads it, saves the URL in `thumb`. The Publish button shows "Picture…" / "Publishing…" meanwhile. Re-publishing keeps the picture. A failed picture doesn't stop publishing.
+- Explore is now a grid of cards with the picture on top (Cloudinary resizes to 400 × 225 in the URL, lazy-loaded; a dark placeholder without one).
+- Save image's tiled renderer moved into `renderImage(...)` so both use it; `renderPoster` is now a small wrapper. `viewSettled()` says when the view is still and sharp.
+- Rules: `thumb` must be a `https://res.cloudinary.com/dsdqo228u/image/upload/…` URL (≤ 300 chars), instead of the reserved data URL.
+- Checked in the built-in browser: picture of "Elephant" rendered after the fly-to (19.7 KB, same framing as the screen); a real upload to the preset (200, 640 × 360, folder `mandelbrot/thumb`; this test picture stays in the owner's Cloudinary: `hz87uyfcymlgx6579yuf.jpg`, can be deleted in the media library); the resized URL loads (7.6 KB); Explore cards with and without a picture; Save image still renders and saves (1080 × 1920 in 2.1 s); no new console errors.
+- Not checked: Publish end to end while signed in (needs a Google account), the new rule in the console.
+- Files: `cloud.js`, `firebase-config.js`, `spots.js`, `app.js`, `style.css`, `firestore.rules`, `index.html`, `renderer.js` (cache version 28), `CLAUDE.md`, `progress.md`.
+
+### 2026-12-20 – Sign-in, spots in Firebase, publishing, Explore
+- Owner asked: save spots in Firebase with login, gallery = built-ins + the user's spots, option to publish a spot to an Explore page, and move existing local spots to Firebase after login. Thumbnails left out for now (owner), but the `thumb` field is allowed by the rules for later.
+- **Firebase** from Google's CDN as ES modules (`cloud.js`, Firebase 13.5.1), no build step. Config in `firebase-config.js` (the one the owner pasted, project `chatapp-6853b`). Google sign-in (popup, redirect fallback). One Firestore collection `spots`; coordinates kept as strings (deep spots have 40+ digits). If Firebase can't load, the app works as before with local spots ("Sign-in unavailable").
+- **Gallery** now has two groups, Built-in and My spots (signed in: the account's; signed out: this device's). Option values are spot keys instead of names, so names can repeat. Under the gallery, for your own spots: Publish/Unpublish (cloud spots only), Rename, Delete (asks first).
+- **Explore spots** button opens a list of published spots (newest first, formula filter, 30 at a time with Load more); clicking one flies there and switches formula if needed. Shortcuts are blocked while it's open; Esc closes it.
+- **Local spots:** the old `localStorage.locations` held the whole gallery (built-ins too) merged by name, so an old copy of a built-in overrode the current one. Now built-ins always come from `data.js` and the user's spots live in `localStorage.mySpots` (picked out of the old key once: entries equal to a built-in are dropped; the old key is left as a backup). On every sign-in, local spots this account hasn't received yet are uploaded once (tracked per account in `pushed:<uid>`, and skipped if the same spot is already in the account).
+- **Rules** (`firestore.rules`): public spots readable by anyone, own spots readable/writable by the owner, fields validated, owner and creation time can't be changed. Indexes for Explore in `firestore.indexes.json`; `firebase.json` + `.firebaserc` for `firebase deploy --only firestore`.
+- Checked in the built-in browser: the Firebase module loads; old-format local data → only the user's 2 spots kept (one named like a built-in but elsewhere was kept); save/rename/delete on this device; Publish disabled while signed out; Explore reaches Firestore and reports the missing index (the console link works); an Explore entry for another formula switches formula and flies there; phone layout of the panel.
+- Fix (same day): the console rejected `1.0e32` in the rules (no exponent literals in the rules language); now `math.pow(10, 32)`.
+- **Not checked:** Google sign-in, saving/publishing to Firestore, the upload of local spots and the rules (needs the console setup above and a real account); the rules haven't been run through the emulator.
+- Files: `cloud.js`, `firebase-config.js`, `spots.js` (new), `firestore.rules`, `firestore.indexes.json`, `firebase.json`, `.firebaserc` (new), `data.js`, `controls.js`, `app.js`, `index.html`, `style.css`, `renderer.js` (cache version), `CLAUDE.md`, `progress.md`. Cache version now 27.
 
 ### 2026-12-19 – Name fade, 4 new formulas, Save image (poster), Auto explore
 - **Spot names fade once you are past the spot** (owner asked): full strength up to 2× deeper than the spot, then fading slowly until gone at 100× deeper (`NAME_FADE_FROM`, `NAME_RANGE`). Checked on "Circles": alpha 255 at ×1 and ×2, 194 at ×10, 117 at ×30, hidden at ×90.

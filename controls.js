@@ -1,27 +1,11 @@
-const gallery = document.getElementById("gallery");
 const stay = document.getElementById("stay");
 let currentFormula = 'mandelbrot';
-const saveBtn = document.getElementById("save");
 const info = document.getElementById("info");
 
 let isMute = true;
 let navOpen = true;
 
-// for (let i = 0; i < locations.length; i++) {
-//   gallery.innerHTML += `<option value=${i}>${locations[i].name}</option>`
-// }
-function rebuildGallery() {
-  const keep = gallery.value;
-  gallery.innerHTML = '';
-  locations
-    .filter(loc => !loc.formula || loc.formula === currentFormula)
-    .forEach(loc => {
-      const o = document.createElement('option');
-      o.value = o.textContent = loc.name;
-      gallery.appendChild(o);
-    });
-  if ([...gallery.options].some(o => o.value === keep)) gallery.value = keep;
-}
+// Saving spots, sign-in and the Gallery window are in spots.js.
 
 function muteAudio() {
   const muteBtn = document.getElementById("muteBtn");
@@ -40,20 +24,6 @@ function muteAudio() {
     muteBtn.innerHTML = 'Music';
 
   }
-}
-
-function saveLocation() {
-  const loc = getLocation();
-  const name = prompt("Name this spot:");
-  if (!name) return;
-  loc.name = name;
-
-  locations.push({ ...loc, formula: currentFormula });
-
-  localStorage.setItem("locations", JSON.stringify(locations));
-  requestFrame(); // show its name
-
- rebuildGallery();
 }
 
 function toggleNav(open) {
@@ -86,7 +56,6 @@ document.addEventListener("click", (e) => {
 
 });
 
-rebuildGallery();
 // After a choice, let go of the dropdown's focus: keyboard shortcuts work again at once, and
 // the panel numbers (frozen while a dropdown has focus, see updateStats) update again.
 document.querySelectorAll('#panel select').forEach(sel => sel.addEventListener('change', () => sel.blur()));

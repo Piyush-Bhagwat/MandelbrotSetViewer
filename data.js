@@ -1,4 +1,6 @@
-let locations = [
+// Built-in gallery spots. The user's own spots are added in spots.js (localStorage when
+// signed out, Firestore when signed in); `locations` is the combined list the app uses.
+const BUILTIN_SPOTS = [
     {
         "name": "Julia Set",
         "zoom": 4442702,
@@ -374,15 +376,32 @@ let locations = [
     { "name": "Buffalo · whole set", "formula": "buffalo", "zoom": 1.57, "centerX": -0.7667, "centerY": 0.6402, "iteration": 200 }
 ]
 
-const localData = JSON.parse(localStorage.getItem('locations'));
-
-if (localData) {
-
-    const map = new Map();
-
-    [...locations, ...localData].forEach(loc => {
-        map.set(loc.name, loc);
-    });
-
-    locations = [...map.values()];
+// The user's spots kept on this device (signed out), in localStorage under 'mySpots'.
+// Older versions stored the whole gallery (built-ins too) under 'locations' and merged it by
+// name; on first run the user's own spots are picked out of that once. 'locations' is left
+// as it was, as a backup.
+function sameSpot(a, b) {
+  const near = (x, y) => Math.abs(Number(x) - Number(y)) <= 1e-12 * Math.max(1, Math.abs(Number(x)));
+  return (a.formula || 'mandelbrot') === (b.formula || 'mandelbrot') &&
+    near(a.centerX, b.centerX) && near(a.centerY, b.centerY) &&
+    Math.abs(Math.log10(a.zoom / b.zoom)) < 1e-6;
 }
+
+function readLocalSpots() {
+  try {
+    const mine = JSON.parse(localStorage.getItem('mySpots'));
+    if (Array.isArray(mine)) return mine;
+    const old = JSON.parse(localStorage.getItem('locations'));
+    const picked = Array.isArray(old)
+      ? old.filter(l => l && l.name && l.zoom > 0 &&
+          !BUILTIN_SPOTS.some(b => b.name === l.name && sameSpot(b, l)))
+      : [];
+    localStorage.setItem('mySpots', JSON.stringify(picked));
+    return picked;
+  } catch (e) {
+    console.warn('Saved spots could not be read:', e);
+    return [];
+  }
+}
+
+let locations = BUILTIN_SPOTS.slice(); // built-ins + the user's spots (see spots.js)

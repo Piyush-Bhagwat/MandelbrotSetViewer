@@ -7,13 +7,13 @@ Read this before starting any task. Log every change here (see the rules in [CLA
 - GPU rendering with WebGL2, smooth colouring, 11 formulas, 8 palettes (Space with stars is the default), gallery of presets.
 - Spots: Google sign-in with Firebase; saved spots go to Firestore when signed in (localStorage when not), can be published to the Explore list; local spots are moved to the account on sign-in. Gallery window with pictures (Cloudinary), Detail and colours saved with spots, links to spots. All 2026-12-20 work is committed and pushed to `main`.
 - Mood features (2026-12-20, committed and pushed to `main`): Living colours, Aurora and Psychedelic palettes, Dream style, Infinite journey, Hypnotic mode.
-- **New interface (2026-12-20/21) on branch `ui-redesign`, committed and pushed to GitHub, not merged into `main`**: owner's mockup (violet glass, left rail whose sections open the panel beside it, location card, autopilot dock, overview map).
+- **New interface (2026-12-20/21), merged from `ui-redesign` into `main` and pushed (2026-12-21)**: owner's mockup (violet glass, left rail whose sections open the panel beside it, location card, autopilot dock, overview map).
 - Phases 0, 1, 2 and the main part of 4 are on `main` and pushed, including the 2026-12-19 work (name fade, 4 formulas, Save image, Auto explore; commit 6a4e264).
 - Owner decisions (2026-12-18): deep zoom target is ~1e30; Phase 3 (deeper) not needed for now; keep the axes and zoom definition; Animation slider stays logarithmic.
 
 ## Next up
 
-- **Owner: look at the new interface on `ui-redesign`** (desktop and phone), then merge it into `main` or ask for changes.
+- Owner: try the new interface on the published site and on a phone (Music should be hidden there, since the mp3 isn't published).
 - **Owner, Firebase console (project `chatapp-6853b`, or a new one: then replace `firebase-config.js` and `.firebaserc`):** Authentication → Sign-in method → enable Google; Authentication → Settings → Authorized domains: add the site's domain (localhost is there by default); Firestore → Rules: paste `firestore.rules`; Firestore → Indexes: create the two in `firestore.indexes.json` (or click the link the console prints when Explore first loads). Or `firebase deploy --only firestore` with the CLI.
 - Then test sign-in, saving, publishing and the move of local spots with a real Google account.
 - Owner: rotate the Cloudinary API secret (it was pasted in chat; it is not in the repo). Re-deploy `firestore.rules` (the `thumb` rule changed). Check the `mandelbrotViewer` preset's limits (formats jpg, max size ~200 KB, folder).

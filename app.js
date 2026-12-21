@@ -163,20 +163,23 @@ function stopAnimations() {
   requestFrame();
 }
 
-// The Pause/Stop bar shows while a fly-to is running or paused.
+// Pause/Stop sit in the bottom dock while a fly-to, Auto explore or the journey runs. The dock
+// says which one (data-active: explore | journey | fly) so the buttons sit next to it.
 let flightBarState = '';
 function updateFlightBar() {
   if (!animationRunning()) animPaused = false;
-  const state = flight || explore || journey ? (explore ? 'x' : journey ? 'j' : '') + (animPaused ? 'paused' : 'flying') : '';
+  const kind = explore ? 'explore' : journey ? 'journey' : flight ? 'fly' : '';
+  const state = kind && kind + (animPaused ? '-paused' : '');
   if (state === flightBarState) return;
   flightBarState = state;
-  document.getElementById('flightBar').classList.toggle('show', !!state);
-  const label = document.getElementById('flightLabel');
-  label.hidden = !explore && !journey;
-  label.textContent = journey ? '∞ Journey' : '✦ Exploring';
+  const dock = document.getElementById('dock');
+  dock.dataset.active = kind;
+  dock.classList.toggle('paused', animPaused);
+  document.getElementById('flightBar').classList.toggle('show', !!kind);
   const btn = document.getElementById('pauseBtn');
-  btn.textContent = animPaused ? '▶ Resume' : '❚❚ Pause';
+  btn.innerHTML = `<svg class="ic"><use href="#i-${animPaused ? 'resume' : 'pause'}"/></svg>`;
   btn.title = animPaused ? 'Resume (Space)' : 'Pause (Space)';
+  btn.setAttribute('aria-label', animPaused ? 'Resume' : 'Pause');
 }
 
 // ─── Auto explore ────────────────────────────────────────────────────────────
@@ -194,9 +197,7 @@ function toggleExplore(on) {
   if (on) stopJourney();
   explore = on ? { readyAt: 0, hops: 0 } : null;
   if (on) { animPaused = false; toast('Auto explore · Space pauses · Esc or a drag stops', 3000); }
-  const b = document.getElementById('exploreBtn');
-  b.classList.toggle('on', on);
-  b.textContent = on ? '■ Stop exploring' : '✦ Auto explore';
+  document.getElementById('exploreBtn').classList.toggle('on', on);
   updateFlightBar();
   requestFrame();
 }
@@ -293,9 +294,7 @@ function toggleJourney(on) {
     journey = null;
     setVeil(false);
   }
-  const b = document.getElementById('journeyBtn');
-  b.classList.toggle('on', on);
-  b.textContent = on ? '■ Stop journey' : '∞ Infinite journey';
+  document.getElementById('journeyBtn').classList.toggle('on', on);
   updateFlightBar();
   requestFrame();
 }
@@ -632,6 +631,7 @@ function frame(now) {
   updateFlightBar();
   updateExplore(now, moving);
   updateJulia();
+  if (typeof updateHud === 'function') updateHud(now);
   if (!active && !moving) writeHash();
 
   if (active || moving || renderer.busy || renderer.colourEasing) requestFrame();
@@ -907,13 +907,33 @@ function setText(el, text) {
 
 function updateStats(maxIter) {
   if (document.activeElement && document.activeElement.tagName === 'SELECT') return;
-  setText(divZoom, view.zoom.toExponential(3));
+  setText(divZoom, zoomText(view.zoom));
   if (document.activeElement !== detailInput) detailInput.value = Math.log2(ITER_FACTOR).toFixed(2);
   setText(detailLabel, '×' + ITER_FACTOR.toFixed(ITER_FACTOR < 10 ? 1 : 0));
   setText(divIter, String(maxIter));
-  if (lastRenderMs !== null) setText(divRender, lastRenderMs.toFixed(1) + ' ms');
+  if (lastRenderMs !== null) setText(divRender, durationText(lastRenderMs));
   const digits = Math.min(fxDigitsFor(view.zoom) - 4, 40);
   setText(divPos, `${fxToString(view.cx, digits)}, ${fxToString(view.cy, digits)}`);
+}
+
+// Render time: "32.4 ms", "898 ms", "1.24 s", "2 min 5 s", "1 h 3 min".
+function durationText(ms) {
+  if (ms < 100) return ms.toFixed(1) + ' ms';
+  if (ms < 1000) return Math.round(ms) + ' ms';
+  const s = ms / 1000;
+  if (s < 10) return s.toFixed(2) + ' s';
+  if (s < 60) return s.toFixed(1) + ' s';
+  const m = Math.floor(s / 60);
+  if (m < 60) return `${m} min ${Math.floor(s % 60)} s`;
+  return `${Math.floor(m / 60)} h ${m % 60} min`;
+}
+
+// Zoom as "2.390 × 10²" (plain below 100).
+const SUPERSCRIPT = { '-': '⁻', 0: '⁰', 1: '¹', 2: '²', 3: '³', 4: '⁴', 5: '⁵', 6: '⁶', 7: '⁷', 8: '⁸', 9: '⁹' };
+function zoomText(z) {
+  if (z < 100) return z.toPrecision(4);
+  const [m, e] = z.toExponential(3).split('e');
+  return `${m} × 10${String(+e).replace(/./g, c => SUPERSCRIPT[c] || c)}`;
 }
 
 // Thin bar at the top while a full-resolution frame takes a while (deep zooms).
@@ -1284,6 +1304,7 @@ function setFormula(name) {
   view.zoom = clampZoom(view.zoom); // abs-based formulas can't go as deep
   if (renderer) renderer.warmUp(name);
   refreshGallery();
+  if (typeof uiFormulaChanged === 'function') uiFormulaChanged();
   requestFrame();
 }
 
@@ -1294,6 +1315,7 @@ function setPalette(name) {
   renderer.setPalette(PALETTES[name] || PALETTES.original);
   renderer.stars = STARRY.has(name);
   if (paletteFx(PALETTES[name]).flow) toggleFlow(true);  // living palettes flow by default
+  if (typeof uiPaletteChanged === 'function') uiPaletteChanged();
   requestFrame();
 }
 

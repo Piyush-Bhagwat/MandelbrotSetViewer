@@ -7,30 +7,33 @@ let navOpen = true;
 
 // Saving spots, sign-in and the Gallery window are in spots.js.
 
+// Music button in the rail: lit while playing.
 function muteAudio() {
   const muteBtn = document.getElementById("muteBtn");
+  const label = muteBtn.querySelector('.lbl');
   if (isMute) {
     // STAY.mp3 is not in the repo (see .gitignore), so it may be missing.
     stay.play().then(() => {
       isMute = false;
-      muteBtn.innerHTML = 'Music off';
+      muteBtn.classList.add('on');
     }).catch(() => {
-      muteBtn.innerHTML = 'No music';
+      label.textContent = 'No music';
       muteBtn.disabled = true;
     });
   } else {
     stay.pause();
     isMute = true;
-    muteBtn.innerHTML = 'Music';
-
+    muteBtn.classList.remove('on');
   }
 }
 
+// The Explorer panel (right; a bottom sheet on phones). While it is open the rail lights
+// Explore, or Settings for the Advanced tab (body.panel-open + data-tab, see style.css).
 function toggleNav(open) {
   const panel = document.getElementById('panel');
   navOpen = typeof open === 'boolean' ? open : panel.classList.contains('hidden');
   panel.classList.toggle('hidden', !navOpen);
-  document.getElementById('navBtn').classList.toggle('hidden', navOpen);
+  document.body.classList.toggle('panel-open', navOpen);
 }
 // Phones start with the panel closed, so the fractal gets the whole screen.
 if (window.matchMedia('(max-width: 600px)').matches) toggleNav(false);

@@ -7,11 +7,13 @@ Read this before starting any task. Log every change here (see the rules in [CLA
 - GPU rendering with WebGL2, smooth colouring, 11 formulas, 8 palettes (Space with stars is the default), gallery of presets.
 - Spots: Google sign-in with Firebase; saved spots go to Firestore when signed in (localStorage when not), can be published to the Explore list; local spots are moved to the account on sign-in. Gallery window with pictures (Cloudinary), Detail and colours saved with spots, links to spots. All 2026-12-20 work is committed and pushed to `main`.
 - Mood features (2026-12-20, committed and pushed to `main`): Living colours, Aurora and Psychedelic palettes, Dream style, Infinite journey, Hypnotic mode.
+- **New interface (2026-12-20/21) on branch `ui-redesign`, committed and pushed to GitHub, not merged into `main`**: owner's mockup (violet glass, left rail with the tabbed panel opening beside it, location card, autopilot dock, overview map).
 - Phases 0, 1, 2 and the main part of 4 are on `main` and pushed, including the 2026-12-19 work (name fade, 4 formulas, Save image, Auto explore; commit 6a4e264).
 - Owner decisions (2026-12-18): deep zoom target is ~1e30; Phase 3 (deeper) not needed for now; keep the axes and zoom definition; Animation slider stays logarithmic.
 
 ## Next up
 
+- **Owner: look at the new interface on `ui-redesign`** (desktop and phone), then merge it into `main` or ask for changes.
 - **Owner, Firebase console (project `chatapp-6853b`, or a new one: then replace `firebase-config.js` and `.firebaserc`):** Authentication → Sign-in method → enable Google; Authentication → Settings → Authorized domains: add the site's domain (localhost is there by default); Firestore → Rules: paste `firestore.rules`; Firestore → Indexes: create the two in `firestore.indexes.json` (or click the link the console prints when Explore first loads). Or `firebase deploy --only firestore` with the CLI.
 - Then test sign-in, saving, publishing and the move of local spots with a real Google account.
 - Owner: rotate the Cloudinary API secret (it was pasted in chat; it is not in the repo). Re-deploy `firestore.rules` (the `thumb` rule changed). Check the `mandelbrotViewer` preset's limits (formats jpg, max size ~200 KB, folder).
@@ -24,6 +26,29 @@ Read this before starting any task. Log every change here (see the rules in [CLA
 ## Change log
 
 Newest first. Format: date – what and why – files – open points.
+
+### 2026-12-21 – Interface fixes after the owner's review (branch `ui-redesign`)
+- Render time is written by size (`durationText` in app.js): "32.4 ms", "898 ms", "1.24 s", "2 min 5 s", "1 h 3 min".
+- The panel opened on the right while the rail buttons are on the left, which looked disconnected (owner). It now opens beside the rail (top aligned with it, `left: 116px`), with a small pointer at the button that opened it, Explore or Settings (`placePanelPointer` in ui.js, CSS `--pointer-y`). The rail is no longer centred vertically (top 76 px). The Julia preview moved to the top right, under the numbers.
+- Removed the decorative arc above the dock (owner); render progress is only the thin bar at the top again.
+- The windows' close buttons (Gallery, Save image, About) had lost their style (it lived in the old panel CSS); now a round button with a drawn × (`#i-x`), turning on hover.
+- Checked in the built-in browser (desktop): durations, pointer at Explore and at Settings, Gallery close button, no console errors. Phone layout only changed by hiding the pointer; not re-checked on a phone.
+- Files: `app.js`, `ui.js`, `index.html`, `style.css` (cache version 51), `CLAUDE.md`, `progress.md`.
+
+### 2026-12-20 – New interface from the owner's mockup (branch `ui-redesign`)
+- Owner sent a mockup ("We need such UI") and asked to keep it on a separate branch: `ui-redesign`, made from `main` before any change.
+- **Look:** dark violet glass with glowing violet edges (`--glass`, `--edge`, `--edge-strong`, `--glow`, `--icon`, `--amber`, `--serif` in style.css), line icons as an inline SVG sprite at the top of index.html (`<svg class="ic"><use href="#i-…"/></svg>`). The serif title uses Cinzel / Cormorant Garamond if installed, else Georgia; no web font is loaded.
+- **Top left:** ∞ logo (gradient stroke), "Mandelbrot Explorer", "The infinite set". **Top right:** z / iter / render (render in amber); zoom shows as `2.390 × 10²` from 100 up (`zoomText`).
+- **Left rail:** Explore (panel at Visual/Fractal; closes it if already open there), Gallery (Featured tab), Locations (My spots tab), Music (lit while playing), Settings (panel at Advanced). `railPanel(which)`; the rail lights Explore or Settings from `body.panel-open` + `body[data-tab]`.
+- **Right panel**, three tabs (`openPanelTab`, saved in `localStorage.panelTab`): *Visual* — Living colours (+ Flow speed while on), Dream style, Julia preview, Names of spots, Brightness, Detail, Animation, Colour theme strip, account row, Gallery / Save spot / Save image; *Fractal* — formula, position + copy link, Go to coordinates; *Advanced* — Scroll does, Overview map switch, Full screen, About the set, controls help, credits. Chevron at the bottom closes it. Below 600 px it is a bottom sheet above the rail.
+- **Colour theme strip:** one round preview per palette, the same piece of Seahorse Valley rendered once on the CPU (112×80, 500 iterations) and coloured per palette with the same quantile colouring as the shader (`colourCounts`, ui.js); ∿ marks the living palettes; arrows scroll it. `#colorSelect` stays (hidden) as the palette state.
+- **Location card** (bottom left, click copies a link): name of the gallery/saved spot the view is at (within 0.6 view widths of the centre, zoom within 10^-1.5..10^2.3 of the spot's), "The whole set" below zoom 2.5, else "Unknown region"; centre with 7–14 digits. Hidden below 900 px.
+- **Dock** (bottom centre): Auto explore, Infinite Journey, Hypnotic mode; Pause/Stop (`#flightBar`, now `.dock-ctrl`) appear next to the running autopilot (also during a plain fly-to). The arc above it fills with the render progress of a slow full-resolution frame (as `#progress`). Labels hidden below 1200 px (icons only). The old floating Pause bar, "☰ Explorer" button and credits corner are gone.
+- **Overview map** (bottom right, Advanced → Overview map or the layers button, saved, on by default; not on phones): the whole set of the current formula rendered on the CPU (120 iterations) in the current palette, the view as a glowing rectangle, or a fixed square with guide lines once it is too small; click flies there (zoom kept between 1 and 8). Redrawn on formula/palette/resize; the marker only when the view changes. **View buttons:** +, −, home (target icon), map (layers icon). Full screen moved to Advanced (and `F`).
+- Julia preview moved to the right of the rail (top left). Toast sits above the dock.
+- Checked in the built-in browser at 1440×900, 800×920 and 375×812 (phone): all tabs, theme strip (palette switch, Living colours turning on with Psychedelic), journey with Pause/Stop in the dock, Settings/Explore toggling, map click, sheet on the phone; no console errors.
+- Not checked: a real phone, the signed-in account row (avatar + name), Music with the mp3 present, hypnotic mode with the new layout (hides `main`, which holds all of it), very small/short windows (rail shrinks below 620 px high).
+- Files: `index.html` (new layout), `style.css` (old floating buttons/panel/stats rules removed, redesign section and new phone rules), new `ui.js`, `app.js` (dock state in `updateFlightBar`, `zoomText`, arc progress, hooks to ui.js), `controls.js` (`toggleNav` sets `body.panel-open`; Music button), `.claude/launch.json` (second server `mandelbrot-alt` on 8766), cache version 48, `CLAUDE.md`, `progress.md`.
 
 ### 2026-12-20 – Living colours, Psychedelic/Aurora, Dream style, Infinite journey, Hypnotic mode
 - Owner asked for four "mood" features and approved the plan (living colours, psychedelic theme + dreamlike rendering, infinite cinematic zoom, hypnotic mode without UI).

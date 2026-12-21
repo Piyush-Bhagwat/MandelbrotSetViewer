@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no, viewport-fit=cover">
   <title>Mandelbrot Explorer</title>
   <meta name="theme-color" content="#000000">
-  <link rel="stylesheet" type="text/css" href="style.css?v=46" />
+  <link rel="stylesheet" type="text/css" href="style.css?v=51" />
   <meta charset="utf-8" />
 </head>
 
@@ -14,7 +14,7 @@
     <div class="modal-content poster">
       <div class="modal-header">
         <h3>Save image</h3>
-        <button class="close-btn" onclick="closePoster()" aria-label="Close">×</button>
+        <button class="close-btn" onclick="closePoster()" aria-label="Close"><svg class="ic"><use href="#i-x" /></svg></button>
       </div>
       <form class="poster-form" onsubmit="event.preventDefault(); renderPoster()" oninput="updatePosterForm()" onchange="updatePosterForm()">
         <label for="posterSize">Size</label>
@@ -75,7 +75,7 @@
     <div class="modal-content gallery-page">
       <div class="modal-header">
         <h3>Gallery</h3>
-        <button class="close-btn" onclick="closeGallery()" aria-label="Close">×</button>
+        <button class="close-btn" onclick="closeGallery()" aria-label="Close"><svg class="ic"><use href="#i-x" /></svg></button>
       </div>
       <div class="gallery-bar">
         <div class="tabs" id="galleryTabs" role="tablist">
@@ -114,7 +114,7 @@
 
       <div class="modal-header">
         <h3>What is the Mandelbrot Set?</h3>
-        <button class="close-btn" onclick="toggleInfo()">×</button>
+        <button class="close-btn" onclick="toggleInfo()" aria-label="Close"><svg class="ic"><use href="#i-x" /></svg></button>
       </div>
 
       <div class="modal-body">
@@ -169,15 +169,56 @@
 
     </div>
   </div>
+  <!-- Line icons (24×24, stroked), used as <svg class="ic"><use href="#i-…"/></svg> -->
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <defs>
+      <linearGradient id="g-logo" x1="0" y1="0" x2="1" y2="0">
+        <stop offset="0" stop-color="#7d8bff" />
+        <stop offset="0.5" stop-color="#c58bff" />
+        <stop offset="1" stop-color="#ff8fd8" />
+      </linearGradient>
+    </defs>
+    <symbol id="i-explore" viewBox="0 0 24 24"><circle cx="12" cy="12" r="5.5" /><ellipse cx="12" cy="12" rx="10.5" ry="4" transform="rotate(-28 12 12)" /></symbol>
+    <symbol id="i-image" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2.5" /><circle cx="9" cy="9" r="2" /><path d="M21 15l-5-5L5 21" /></symbol>
+    <symbol id="i-bookmark" viewBox="0 0 24 24"><path d="M19 21l-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z" /></symbol>
+    <symbol id="i-music" viewBox="0 0 24 24"><path d="M2 10v3M6 6v11M10 3v18M14 8v7M18 5v13M22 10v3" /></symbol>
+    <symbol id="i-settings" viewBox="0 0 24 24"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z" /><circle cx="12" cy="12" r="3" /></symbol>
+    <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M21 4h-7M10 4H3M21 12h-9M8 12H3M21 20h-5M12 20H3M14 2v4M8 10v4M16 18v4" /></symbol>
+    <symbol id="i-sigma" viewBox="0 0 24 24"><path d="M18 7V4H6l6 8-6 8h12v-3" /></symbol>
+    <symbol id="i-cpu" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="2" /><rect x="9" y="9" width="6" height="6" rx="1" /><path d="M15 2v2M15 20v2M2 15h2M2 9h2M20 15h2M20 9h2M9 2v2M9 20v2" /></symbol>
+    <symbol id="i-leaf" viewBox="0 0 24 24"><path d="M11 20A7 7 0 0 1 9.8 6.1C15.5 5 17 4.48 19 2c1 2 2 4.18 2 8 0 5.5-4.78 10-10 10z" /><path d="M2 21c0-3 1.85-5.36 5.08-6C9.5 14.52 12 13 13 12" /></symbol>
+    <symbol id="i-sparkles" viewBox="0 0 24 24"><path d="M11 3l1.9 5.6L18.5 10.5l-5.6 1.9L11 18l-1.9-5.6L3.5 10.5l5.6-1.9z" /><path d="M19 15v5M16.5 17.5h5" /></symbol>
+    <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z" /><circle cx="12" cy="12" r="3" /></symbol>
+    <symbol id="i-tag" viewBox="0 0 24 24"><path d="M12.6 2.6A2 2 0 0 0 11.2 2H4a2 2 0 0 0-2 2v7.2a2 2 0 0 0 .6 1.4l8.7 8.7a2.4 2.4 0 0 0 3.4 0l6.6-6.6a2.4 2.4 0 0 0 0-3.4z" /><circle cx="7.5" cy="7.5" r="1.2" /></symbol>
+    <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4" /><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M6.3 17.7l-1.4 1.4M19.1 4.9l-1.4 1.4" /></symbol>
+    <symbol id="i-detail" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" stroke-dasharray="2.6 3.1" /><circle cx="12" cy="12" r="1.2" /></symbol>
+    <symbol id="i-play" viewBox="0 0 24 24"><path d="M7 4.5l12 7.5-12 7.5z" /></symbol>
+    <symbol id="i-palette" viewBox="0 0 24 24"><path d="M12 22a10 10 0 1 1 10-10c0 2.8-2.2 4-4 4h-2.2a1.8 1.8 0 0 0-1.3 3.1A1.8 1.8 0 0 1 12 22z" /><circle cx="7.5" cy="11" r="1" /><circle cx="10.5" cy="7" r="1" /><circle cx="15.5" cy="7.5" r="1" /></symbol>
+    <symbol id="i-wave" viewBox="0 0 24 24"><path d="M2 12c2.5-4 5-4 7.5 0s5 4 7.5 0 3.5-3 5-2" /></symbol>
+    <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5M5 21h14" /></symbol>
+    <symbol id="i-infinity" viewBox="0 0 24 24"><path d="M12 12c-2-2.67-4-4-6-4a4 4 0 1 0 0 8c2 0 4-1.33 6-4zm0 0c2 2.67 4 4 6 4a4 4 0 0 0 0-8c-2 0-4 1.33-6 4z" /></symbol>
+    <symbol id="i-pause" viewBox="0 0 24 24"><rect x="6.5" y="5" width="3.5" height="14" rx="1" fill="currentColor" stroke="none" /><rect x="14" y="5" width="3.5" height="14" rx="1" fill="currentColor" stroke="none" /></symbol>
+    <symbol id="i-resume" viewBox="0 0 24 24"><path d="M8 5l11 7-11 7z" fill="currentColor" /></symbol>
+    <symbol id="i-stop" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="1.5" fill="currentColor" stroke="none" /></symbol>
+    <symbol id="i-spiral" viewBox="0 0 24 24"><path d="M12 12a1 1 0 0 1 1 1 2 2 0 0 1-2 2 3 3 0 0 1-3-3 4 4 0 0 1 4-4 5 5 0 0 1 5 5 6 6 0 0 1-6 6 7 7 0 0 1-7-7 8 8 0 0 1 8-8 9 9 0 0 1 9 9" /></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" /></symbol>
+    <symbol id="i-minus" viewBox="0 0 24 24"><path d="M5 12h14" /></symbol>
+    <symbol id="i-focus" viewBox="0 0 24 24"><path d="M3 8V5a2 2 0 0 1 2-2h3M16 3h3a2 2 0 0 1 2 2v3M21 16v3a2 2 0 0 1-2 2h-3M8 21H5a2 2 0 0 1-2-2v-3" /><circle cx="12" cy="12" r="3" /></symbol>
+    <symbol id="i-layers" viewBox="0 0 24 24"><path d="M12 2L2 7l10 5 10-5z" /><path d="M2 17l10 5 10-5M2 12l10 5 10-5" /></symbol>
+    <symbol id="i-left" viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6" /></symbol>
+    <symbol id="i-right" viewBox="0 0 24 24"><path d="M9 18l6-6-6-6" /></symbol>
+    <symbol id="i-up" viewBox="0 0 24 24"><path d="M18 15l-6-6-6 6" /></symbol>
+    <symbol id="i-link" viewBox="0 0 24 24"><path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7" /><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7" /></symbol>
+    <symbol id="i-max" viewBox="0 0 24 24"><path d="M8 3H5a2 2 0 0 0-2 2v3M21 8V5a2 2 0 0 0-2-2h-3M3 16v3a2 2 0 0 0 2 2h3M16 21h3a2 2 0 0 0 2-2v-3" /></symbol>
+    <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" /><path d="M12 16v-4M12 8h.01" /></symbol>
+    <symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6L6 18M6 6l12 12" /></symbol>
+    <symbol id="i-pin" viewBox="0 0 24 24"><path d="M20 10c0 6-8 12-8 12S4 16 4 10a8 8 0 0 1 16 0z" /><circle cx="12" cy="10" r="3" /></symbol>
+  </svg>
+
   <canvas id="view"></canvas>
   <canvas id="overlay"></canvas>
   <div id="fatal"></div>
   <div id="progress"></div>
-  <div id="flightBar" class="flight-bar" role="group" aria-label="Fly-to">
-    <span id="flightLabel" class="flight-label" hidden>✦ Exploring</span>
-    <button id="pauseBtn" onclick="togglePause()" title="Pause the fly-to (Space)">❚❚ Pause</button>
-    <button onclick="stopAnimations()" title="Stop here (Esc)">■ Stop</button>
-  </div>
   <div id="veil"></div>
   <div id="toast" role="status"></div>
   <button id="hypnoExit" class="hypno-exit" onclick="toggleHypnotic(false)">Leave hypnotic mode <kbd>Esc</kbd></button>
@@ -186,40 +227,130 @@
     <button onclick="clearOrbit()" title="Clear the orbit (C or Esc)">Clear ×</button>
   </div>
   <main>
-    <button class="nav-btn" id="navBtn" onclick="toggleNav()" aria-label="Open the explorer panel">☰ Explorer</button>
+    <!-- brand, top left -->
+    <header class="brand">
+      <svg class="brand-logo" viewBox="0 0 48 24" aria-hidden="true">
+        <path d="M24 12c-4-5.3-8-8-12-8a8 8 0 1 0 0 16c4 0 8-2.7 12-8zm0 0c4 5.3 8 8 12 8a8 8 0 0 0 0-16c-4 0-8 2.7-12 8z" />
+      </svg>
+      <div class="brand-text">
+        <div class="brand-title">Mandelbrot Explorer</div>
+        <div class="brand-sub">The infinite set</div>
+      </div>
+    </header>
 
-    <div class="credits">made by <a href="https://piyushs-portfolio.netlify.app/" target="_blank">abNORMAL</a></div>
+    <!-- numbers, top right -->
+    <div class="topstats" aria-label="View">
+      <span class="ts"><span class="ts-label">z</span><span class="ts-value" id="div-zoom">1.000</span></span>
+      <span class="ts"><span class="ts-label">iter</span><span class="ts-value" id="div-iter">200</span></span>
+      <span class="ts"><span class="ts-label">render</span><span class="ts-value warm" id="div-render">—</span></span>
+    </div>
 
+    <!-- navigation rail, left -->
+    <nav class="rail" aria-label="Main">
+      <button class="rail-btn" id="navBtn" onclick="railPanel('visual')" title="Explorer panel (H)">
+        <svg class="ic"><use href="#i-explore" /></svg><span>Explore</span>
+      </button>
+      <button class="rail-btn" onclick="openGallery('featured')" title="Featured spots and what others published (G)">
+        <svg class="ic"><use href="#i-image" /></svg><span>Gallery</span>
+      </button>
+      <button class="rail-btn" onclick="openGallery('mine')" title="Your saved spots">
+        <svg class="ic"><use href="#i-bookmark" /></svg><span>Locations</span>
+      </button>
+      <button class="rail-btn" id="muteBtn" onclick="muteAudio()" title="Background music">
+        <svg class="ic"><use href="#i-music" /></svg><span class="lbl">Music</span>
+      </button>
+      <button class="rail-btn" id="settingsBtn" onclick="railPanel('advanced')" title="Settings">
+        <svg class="ic"><use href="#i-settings" /></svg><span>Settings</span>
+      </button>
+    </nav>
+
+    <!-- explorer panel, right -->
     <div class="panel" id="panel">
-      <div class="panel-header">
-        <span class="panel-title">Mandelbrot Explorer</span>
-        <div class="header-actions">
-          <button class="info-btn" onclick="toggleInfo()" title="What is this?">i</button>
-          <button class="close-btn" onclick="toggleNav()" title="Hide panel (h)">×</button>
-        </div>
+      <div class="panel-tabs" role="tablist">
+        <button class="ptab" role="tab" data-tab="visual" onclick="openPanelTab('visual')"><svg class="ic"><use href="#i-sliders" /></svg><span>Visual</span></button>
+        <button class="ptab" role="tab" data-tab="fractal" onclick="openPanelTab('fractal')"><svg class="ic"><use href="#i-sigma" /></svg><span>Fractal</span></button>
+        <button class="ptab" role="tab" data-tab="advanced" onclick="openPanelTab('advanced')"><svg class="ic"><use href="#i-cpu" /></svg><span>Advanced</span></button>
       </div>
 
       <div class="panel-body">
-        <div class="stats section">
-          <div class="stat">
-            <div class="stat-label">Zoom</div>
-            <div class="stat-value" id="div-zoom">1.000e+0</div>
+        <!-- Visual -->
+        <section class="pane" data-pane="visual">
+          <label class="toggle-row" for="flowToggle" title="The colours flow slowly towards the set; the shapes stay still">
+            <svg class="ic"><use href="#i-leaf" /></svg><span>Living colours <kbd>L</kbd></span>
+            <input type="checkbox" id="flowToggle" class="switch" onchange="toggleFlow(this.checked)">
+          </label>
+          <div class="slider-row sub" id="flowRow" hidden>
+            <svg class="ic"><use href="#i-wave" /></svg>
+            <label for="flowSpeed">Flow speed <span id="flow-val" class="hint">×1.0</span></label>
+            <input type="range" id="flowSpeed" min="-2" max="2" step="0.05" value="0" oninput="setFlowSpeed(this.value)">
           </div>
-          <div class="stat">
-            <div class="stat-label">Iterations</div>
-            <div class="stat-value" id="div-iter">200</div>
-          </div>
-          <div class="stat">
-            <div class="stat-label">Render</div>
-            <div class="stat-value" id="div-render">— ms</div>
-          </div>
-          <div class="stat wide">
-            <div class="stat-label">Position <button class="link-btn" onclick="copyLink()" title="Copy a link to this exact view">copy link</button></div>
-            <div class="stat-value" id="div-pos">-0.5, 0</div>
-          </div>
-        </div>
+          <label class="toggle-row" for="dreamToggle" title="Soft glow, drifting hues and a vignette, like a dream">
+            <svg class="ic"><use href="#i-sparkles" /></svg><span>Dream style <kbd>V</kbd></span>
+            <input type="checkbox" id="dreamToggle" class="switch" onchange="toggleDream(this.checked)">
+          </label>
+          <label class="toggle-row" for="juliaToggle" title="The Julia set of the point under the mouse">
+            <svg class="ic"><use href="#i-eye" /></svg><span>Julia preview <kbd>J</kbd></span>
+            <input type="checkbox" id="juliaToggle" class="switch" onchange="toggleJulia(this.checked)">
+          </label>
+          <label class="toggle-row" for="namesToggle" title="Names of gallery and saved spots on the fractal">
+            <svg class="ic"><use href="#i-tag" /></svg><span>Names of spots <kbd>N</kbd></span>
+            <input type="checkbox" id="namesToggle" class="switch" onchange="toggleNames(this.checked)">
+          </label>
 
-        <div class="section">
+          <div class="pane-sep"></div>
+
+          <div class="slider-row">
+            <svg class="ic"><use href="#i-sun" /></svg>
+            <label for="brightness">Brightness</label>
+            <input type="range" id="brightness" min="-1" max="2" step="0.05" value="0.5" oninput="setBrightness(this.value)">
+          </div>
+          <div class="slider-row">
+            <svg class="ic"><use href="#i-detail" /></svg>
+            <label for="detail">Detail <span id="detail-val" class="hint">×1.0</span></label>
+            <input type="range" id="detail" min="-1" max="3" step="0.05" value="0" oninput="setDetail(this.value)"
+              title="More iterations: sharper near the set, slower">
+          </div>
+          <div class="slider-row">
+            <svg class="ic"><use href="#i-play" /></svg>
+            <label for="animSpeed">Animation <span id="anim-val" class="hint">×1.0</span></label>
+            <input type="range" id="animSpeed" min="-2" max="0" step="0.01" value="0" oninput="setAnimSpeed(this.value)"
+              title="Slow down fly-to, eased zoom, click-to-centre and the journey (×0.01 – ×1)">
+          </div>
+
+          <div class="theme-head">
+            <svg class="ic"><use href="#i-palette" /></svg><span>Colour theme</span>
+            <span class="hint theme-name" id="themeName"></span>
+          </div>
+          <div class="themes">
+            <button class="theme-arrow" onclick="scrollThemes(-1)" aria-label="Previous themes"><svg class="ic"><use href="#i-left" /></svg></button>
+            <div class="theme-strip" id="themeStrip" role="listbox" aria-label="Colour theme"></div>
+            <button class="theme-arrow" onclick="scrollThemes(1)" aria-label="More themes"><svg class="ic"><use href="#i-right" /></svg></button>
+          </div>
+          <!-- the palette's state; the strip above is how it is chosen -->
+          <select id="colorSelect" hidden onchange="setPalette(this.value)">
+            <option value="space">Space</option>
+            <option value="aurora">Aurora</option>
+            <option value="psychedelic">Psychedelic</option>
+            <option value="original">Original</option>
+            <option value="ocean">Deep Ocean</option>
+            <option value="lava">Lava</option>
+            <option value="synthwave">Synthwave</option>
+            <option value="forest">Forest</option>
+            <option value="pastel">Pastel</option>
+            <option value="bnw">Black &amp; White</option>
+          </select>
+
+          <div class="pane-sep"></div>
+          <div class="account" id="account"></div>
+          <div class="btn-row three">
+            <button class="btn" onclick="openGallery()" title="Your spots, featured spots and what others published (G)"><svg class="ic"><use href="#i-image" /></svg>Gallery</button>
+            <button class="btn" onclick="saveLocation()" title="Save this view to your spots"><svg class="ic"><use href="#i-bookmark" /></svg>Save spot</button>
+            <button class="btn" onclick="takeSnap()" title="Save a big image (P)"><svg class="ic"><use href="#i-download" /></svg>Save image</button>
+          </div>
+        </section>
+
+        <!-- Fractal -->
+        <section class="pane" data-pane="fractal" hidden>
           <div class="field">
             <label class="section-label" for="formulaSelect">Formula</label>
             <select id="formulaSelect" onchange="setFormula(this.value)">
@@ -237,81 +368,12 @@
             </select>
           </div>
           <div class="field">
-            <label class="section-label" for="colorSelect">Colour</label>
-            <select id="colorSelect" onchange="setPalette(this.value)">
-              <option value="original">Original</option>
-              <option value="pastel">Pastel</option>
-              <option value="bnw">Black &amp; White</option>
-              <option value="ocean">Deep Ocean</option>
-              <option value="lava">Lava</option>
-              <option value="synthwave">Synthwave</option>
-              <option value="forest">Forest</option>
-              <option value="space">Space ✦</option>
-              <option value="aurora">Aurora ∿ living</option>
-              <option value="psychedelic">Psychedelic ∿ living</option>
-            </select>
+            <div class="section-label">Position <button class="link-btn" onclick="copyLink()" title="Copy a link to this exact view"><svg class="ic"><use href="#i-link" /></svg>copy link</button></div>
+            <div class="pos-value" id="div-pos">-0.5, 0</div>
           </div>
-          <label class="toggle-row" for="flowToggle" title="The colours flow slowly towards the set; the shapes stay still">
-            <span>Living colours <kbd>L</kbd></span>
-            <input type="checkbox" id="flowToggle" class="switch" onchange="toggleFlow(this.checked)">
-          </label>
-          <div class="slider-row" id="flowRow" hidden>
-            <label for="flowSpeed">Flow speed <span id="flow-val" class="hint">×1.0</span></label>
-            <input type="range" id="flowSpeed" min="-2" max="2" step="0.05" value="0" oninput="setFlowSpeed(this.value)">
-          </div>
-          <label class="toggle-row" for="dreamToggle" title="Soft glow, drifting hues and a vignette, like a dream">
-            <span>Dream style <kbd>V</kbd></span>
-            <input type="checkbox" id="dreamToggle" class="switch" onchange="toggleDream(this.checked)">
-          </label>
-          <label class="toggle-row" for="juliaToggle">
-            <span>Julia preview <kbd>J</kbd></span>
-            <input type="checkbox" id="juliaToggle" class="switch" onchange="toggleJulia(this.checked)">
-          </label>
-          <label class="toggle-row" for="namesToggle">
-            <span>Names of spots <kbd>N</kbd></span>
-            <input type="checkbox" id="namesToggle" class="switch" onchange="toggleNames(this.checked)">
-          </label>
-          <div class="slider-row">
-            <label for="brightness">Brightness</label>
-            <input type="range" id="brightness" min="-1" max="2" step="0.05" value="0.5" oninput="setBrightness(this.value)">
-          </div>
-          <div class="slider-row">
-            <label for="detail">Detail <span id="detail-val" class="hint">×1.0</span></label>
-            <input type="range" id="detail" min="-1" max="3" step="0.05" value="0" oninput="setDetail(this.value)"
-              title="More iterations: sharper near the set, slower">
-          </div>
-          <div class="slider-row">
-            <label for="animSpeed">Animation <span id="anim-val" class="hint">×1.0</span></label>
-            <input type="range" id="animSpeed" min="-2" max="0" step="0.01" value="0" oninput="setAnimSpeed(this.value)"
-              title="Slow down fly-to, eased zoom and click-to-centre (×0.01 – ×1)">
-          </div>
-        </div>
-
-        <div class="section account" id="account"></div>
-
-        <div class="section">
-          <div class="section-label">Gallery</div>
-          <div class="btn-row two gallery-row">
-            <button class="btn go" onclick="openGallery()" title="Your spots, featured spots and what others published (G)">▦ Open gallery</button>
-            <button class="btn" onclick="saveLocation()" title="Save this view to your spots">＋ Save spot</button>
-          </div>
-        </div>
-
-        <div class="section">
-          <div class="btn-row">
-            <button class="btn" onclick="takeSnap()" title="Save a big image (P)">Save image</button>
-            <button class="btn" onclick="muteAudio()" id="muteBtn">Music</button>
-            <button class="btn explore-btn" id="exploreBtn" onclick="toggleExplore()" title="Fly slowly from one interesting place to the next (E)">✦ Auto explore</button>
-          </div>
-          <div class="btn-row two mood-row">
-            <button class="btn explore-btn" id="journeyBtn" onclick="toggleJourney()" title="Zoom on and on into detailed places, without stopping (Shift+E)">∞ Infinite journey</button>
-            <button class="btn hypno-btn" onclick="toggleHypnotic(true)" title="Full screen, no interface, the fractal drifts on its own (I; Esc leaves)">◉ Hypnotic mode</button>
-          </div>
-        </div>
-
-        <details class="section help" id="gotoBox" ontoggle="if (this.open) fillGoto()">
-          <summary class="section-label">Go to coordinates</summary>
-          <form class="goto" onsubmit="event.preventDefault(); gotoCoords()" autocomplete="off">
+          <div class="pane-sep"></div>
+          <div class="section-label">Go to coordinates</div>
+          <form class="goto" id="gotoBox" onsubmit="event.preventDefault(); gotoCoords()" autocomplete="off">
             <label for="gotoX">Real (x)</label>
             <input id="gotoX" type="text" inputmode="decimal" spellcheck="false" placeholder="-0.743643887037158704752">
             <label for="gotoY">Imaginary (y)</label>
@@ -324,42 +386,12 @@
               <button type="submit" class="btn go">Fly there →</button>
             </div>
           </form>
-        </details>
+        </section>
 
-        <details class="section help">
-          <summary class="section-label">Controls</summary>
-          <div class="help-group">
-            <div class="help-title">Mouse</div>
-            <div class="help-row"><span>Pan</span><span class="hint">drag</span></div>
-            <div class="help-row"><span>Zoom</span><span class="hint">wheel · double-click</span></div>
-            <div class="help-row"><span>Centre a point</span><span class="hint">click</span></div>
-            <div class="help-row"><span>Orbit of a point</span><span class="hint"><kbd>⇧</kbd> + click</span></div>
-          </div>
-          <div class="help-group">
-            <div class="help-title">Trackpad</div>
-            <div class="help-row"><span>Pan</span><span class="hint">two-finger scroll</span></div>
-            <div class="help-row"><span>Zoom</span><span class="hint">pinch</span></div>
-          </div>
-          <div class="help-group">
-            <div class="help-title">Keyboard</div>
-            <div class="help-row"><span>Pan</span><span class="hint"><kbd>←</kbd><kbd>↑</kbd><kbd>↓</kbd><kbd>→</kbd> · <kbd>A</kbd><kbd>D</kbd></span></div>
-            <div class="help-row"><span>Zoom</span><span class="hint"><kbd>+</kbd> <kbd>−</kbd></span></div>
-            <div class="help-row"><span>Fly, mouse steers</span><span class="hint"><kbd>W</kbd> <kbd>S</kbd></span></div>
-            <div class="help-row"><span>Faster</span><span class="hint">hold <kbd>⇧</kbd></span></div>
-            <div class="help-row"><span>Zoom out · stop</span><span class="hint"><kbd>R</kbd> · <kbd>Esc</kbd></span></div>
-            <div class="help-row"><span>Pause / resume a fly-to</span><span class="hint"><kbd>Space</kbd></span></div>
-            <div class="help-row"><span>Gallery · auto explore · journey</span><span class="hint"><kbd>G</kbd> <kbd>E</kbd> <kbd>⇧</kbd>+<kbd>E</kbd></span></div>
-            <div class="help-row"><span>Panel · full screen · save image</span><span class="hint"><kbd>H</kbd> <kbd>F</kbd> <kbd>P</kbd></span></div>
-            <div class="help-row"><span>Julia preview · clear orbit</span><span class="hint"><kbd>J</kbd> <kbd>C</kbd></span></div>
-            <div class="help-row"><span>Spot names (click one to fly there)</span><span class="hint"><kbd>N</kbd></span></div>
-            <div class="help-row"><span>Living colours · dream · hypnotic</span><span class="hint"><kbd>L</kbd> <kbd>V</kbd> <kbd>I</kbd></span></div>
-          </div>
-          <div class="help-group">
-            <div class="help-title">Touch</div>
-            <div class="help-row"><span>Pan · zoom</span><span class="hint">drag · pinch</span></div>
-            <div class="help-row"><span>Centre · zoom ×2</span><span class="hint">tap · double-tap</span></div>
-          </div>
+        <!-- Advanced -->
+        <section class="pane" data-pane="advanced" hidden>
           <div class="slider-row">
+            <svg class="ic"><use href="#i-sliders" /></svg>
             <label for="scrollMode">Scroll does</label>
             <select id="scrollMode" onchange="setScrollMode(this.value)">
               <option value="auto">Auto (wheel zooms, trackpad pans)</option>
@@ -367,11 +399,93 @@
               <option value="pan">Always pan</option>
             </select>
           </div>
-        </details>
+          <label class="toggle-row map-row" for="minimapToggle" title="Overview of the whole set with the current view on it">
+            <svg class="ic"><use href="#i-layers" /></svg><span>Overview map</span>
+            <input type="checkbox" id="minimapToggle" class="switch" onchange="toggleMinimap(this.checked)">
+          </label>
+          <div class="btn-row two adv-row">
+            <button class="btn" onclick="toggleFullscreen()" title="Full screen (F)"><svg class="ic"><use href="#i-max" /></svg>Full screen</button>
+            <button class="btn" onclick="toggleInfo()" title="What is the Mandelbrot set?"><svg class="ic"><use href="#i-info" /></svg>About the set</button>
+          </div>
 
-        <div class="panel-foot">also thanks to claude and gpt :)</div>
+          <details class="help">
+            <summary class="section-label">Controls</summary>
+            <div class="help-group">
+              <div class="help-title">Mouse</div>
+              <div class="help-row"><span>Pan</span><span class="hint">drag</span></div>
+              <div class="help-row"><span>Zoom</span><span class="hint">wheel · double-click</span></div>
+              <div class="help-row"><span>Centre a point</span><span class="hint">click</span></div>
+              <div class="help-row"><span>Orbit of a point</span><span class="hint"><kbd>⇧</kbd> + click</span></div>
+            </div>
+            <div class="help-group">
+              <div class="help-title">Trackpad</div>
+              <div class="help-row"><span>Pan</span><span class="hint">two-finger scroll</span></div>
+              <div class="help-row"><span>Zoom</span><span class="hint">pinch</span></div>
+            </div>
+            <div class="help-group">
+              <div class="help-title">Keyboard</div>
+              <div class="help-row"><span>Pan</span><span class="hint"><kbd>←</kbd><kbd>↑</kbd><kbd>↓</kbd><kbd>→</kbd> · <kbd>A</kbd><kbd>D</kbd></span></div>
+              <div class="help-row"><span>Zoom</span><span class="hint"><kbd>+</kbd> <kbd>−</kbd></span></div>
+              <div class="help-row"><span>Fly, mouse steers</span><span class="hint"><kbd>W</kbd> <kbd>S</kbd></span></div>
+              <div class="help-row"><span>Faster</span><span class="hint">hold <kbd>⇧</kbd></span></div>
+              <div class="help-row"><span>Zoom out · stop</span><span class="hint"><kbd>R</kbd> · <kbd>Esc</kbd></span></div>
+              <div class="help-row"><span>Pause / resume</span><span class="hint"><kbd>Space</kbd></span></div>
+              <div class="help-row"><span>Gallery · auto explore · journey</span><span class="hint"><kbd>G</kbd> <kbd>E</kbd> <kbd>⇧</kbd>+<kbd>E</kbd></span></div>
+              <div class="help-row"><span>Panel · full screen · save image</span><span class="hint"><kbd>H</kbd> <kbd>F</kbd> <kbd>P</kbd></span></div>
+              <div class="help-row"><span>Julia preview · clear orbit</span><span class="hint"><kbd>J</kbd> <kbd>C</kbd></span></div>
+              <div class="help-row"><span>Spot names (click one to fly there)</span><span class="hint"><kbd>N</kbd></span></div>
+              <div class="help-row"><span>Living colours · dream · hypnotic</span><span class="hint"><kbd>L</kbd> <kbd>V</kbd> <kbd>I</kbd></span></div>
+            </div>
+            <div class="help-group">
+              <div class="help-title">Touch</div>
+              <div class="help-row"><span>Pan · zoom</span><span class="hint">drag · pinch</span></div>
+              <div class="help-row"><span>Centre · zoom ×2</span><span class="hint">tap · double-tap</span></div>
+            </div>
+          </details>
+
+          <div class="panel-foot">made by <a href="https://piyushs-portfolio.netlify.app/" target="_blank">abNORMAL</a> · also thanks to claude and gpt :)</div>
+        </section>
       </div>
+      <button class="panel-collapse" onclick="toggleNav(false)" title="Hide the panel (H)" aria-label="Hide the panel"><svg class="ic"><use href="#i-up" /></svg></button>
     </div>
+
+    <!-- where we are, bottom left -->
+    <button class="loc-card" id="locCard" onclick="copyLink()" title="Copy a link to this view">
+      <span class="loc-label">Location</span>
+      <span class="loc-name" id="locName">Overview</span>
+      <span class="loc-pos" id="locPos">-0.5, 0</span>
+    </button>
+
+    <!-- autopilots, bottom centre -->
+    <div class="dock" id="dock" role="group" aria-label="Autopilot">
+      <button class="dock-btn" id="exploreBtn" onclick="toggleExplore()" title="Fly slowly from one interesting place to the next (E)">
+        <svg class="ic"><use href="#i-play" /></svg><span class="lbl">Auto explore</span>
+      </button>
+      <button class="dock-btn" id="journeyBtn" onclick="toggleJourney()" title="Zoom on and on into detailed places, without stopping (Shift+E)">
+        <svg class="ic"><use href="#i-infinity" /></svg><span class="lbl">Infinite Journey</span>
+      </button>
+      <div id="flightBar" class="dock-ctrl" role="group" aria-label="Pause or stop">
+        <span id="flightLabel" hidden></span>
+        <button id="pauseBtn" class="round" onclick="togglePause()" title="Pause (Space)" aria-label="Pause"><svg class="ic"><use href="#i-pause" /></svg></button>
+        <button class="round" onclick="stopAnimations()" title="Stop here (Esc)" aria-label="Stop"><svg class="ic"><use href="#i-stop" /></svg></button>
+      </div>
+      <button class="dock-btn" id="hypnoBtn" onclick="toggleHypnotic(true)" title="Full screen, no interface, the fractal drifts on its own (I; Esc leaves)">
+        <svg class="ic"><use href="#i-spiral" /></svg><span class="lbl">Hypnotic mode</span>
+      </button>
+    </div>
+
+    <!-- overview map and view buttons, bottom right -->
+    <div class="minimap" id="minimap" title="Overview: click to fly there">
+      <canvas id="minimapBase"></canvas>
+      <canvas id="minimapMark"></canvas>
+    </div>
+    <div class="zoom-ctrl" aria-label="View controls">
+      <button onclick="zoomButton(2)" title="Zoom in (+)" aria-label="Zoom in"><svg class="ic"><use href="#i-plus" /></svg></button>
+      <button onclick="zoomButton(0.5)" title="Zoom out (−)" aria-label="Zoom out"><svg class="ic"><use href="#i-minus" /></svg></button>
+      <button onclick="goHome()" title="Back to the whole set" aria-label="Back to the whole set"><svg class="ic"><use href="#i-focus" /></svg></button>
+      <button onclick="toggleMinimap()" title="Overview map" aria-label="Overview map" id="minimapBtn"><svg class="ic"><use href="#i-layers" /></svg></button>
+    </div>
+
     <div id="julia" class="julia" aria-label="Julia set preview">
       <div class="julia-head">
         <span>Julia set</span>
@@ -380,28 +494,21 @@
       <div class="julia-canvas"></div>
       <div class="julia-c" id="julia-c">c = 0</div>
     </div>
-
-    <div class="zoom-ctrl" aria-label="View controls">
-      <button onclick="zoomButton(2)" title="Zoom in (+)" aria-label="Zoom in">+</button>
-      <button onclick="zoomButton(0.5)" title="Zoom out (−)" aria-label="Zoom out">−</button>
-      <button onclick="goHome()" title="Back to the start" aria-label="Back to the start">⌂</button>
-      <button onclick="toggleFullscreen()" title="Full screen (f)" aria-label="Full screen" class="fs-btn">⛶</button>
-    </div>
-
   </main>
 
   <audio id="stay" src="./STAY.mp3" loop></audio>
 
-  <script src="formulas.js?v=46"></script>
-  <script src="palettes.js?v=46"></script>
-  <script src="data.js?v=46"></script>
-  <script src="controls.js?v=46"></script>
-  <script src="spots.js?v=46"></script>
-  <script src="bigfixed.js?v=46"></script>
-  <script src="renderer.js?v=46"></script>
-  <script src="julia.js?v=46"></script>
-  <script src="app.js?v=46"></script>
-  <script type="module" src="cloud.js?v=46"></script>
+  <script src="formulas.js?v=51"></script>
+  <script src="palettes.js?v=51"></script>
+  <script src="data.js?v=51"></script>
+  <script src="controls.js?v=51"></script>
+  <script src="spots.js?v=51"></script>
+  <script src="bigfixed.js?v=51"></script>
+  <script src="renderer.js?v=51"></script>
+  <script src="julia.js?v=51"></script>
+  <script src="app.js?v=51"></script>
+  <script src="ui.js?v=51"></script>
+  <script type="module" src="cloud.js?v=51"></script>
 </body>
 
 </html>

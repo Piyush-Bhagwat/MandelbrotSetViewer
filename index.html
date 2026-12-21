@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no, viewport-fit=cover">
   <title>Mandelbrot Explorer</title>
   <meta name="theme-color" content="#000000">
-  <link rel="stylesheet" type="text/css" href="style.css?v=51" />
+  <link rel="stylesheet" type="text/css" href="style.css?v=55" />
   <meta charset="utf-8" />
 </head>
 
@@ -81,7 +81,7 @@
         <div class="tabs" id="galleryTabs" role="tablist">
           <button class="tab" role="tab" data-tab="mine" onclick="setGalleryTab('mine')">My spots <span class="tab-count" id="galleryMineCount"></span></button>
           <button class="tab" role="tab" data-tab="featured" onclick="setGalleryTab('featured')">Featured</button>
-          <button class="tab" role="tab" data-tab="public" onclick="setGalleryTab('public')">Explore</button>
+          <button class="tab" role="tab" data-tab="public" onclick="setGalleryTab('public')">Community</button>
         </div>
         <select id="galleryFormula" aria-label="Formula" onchange="setGalleryFormula(this.value); this.blur()">
           <option value="">All formulas</option>
@@ -234,47 +234,101 @@
       </svg>
       <div class="brand-text">
         <div class="brand-title">Mandelbrot Explorer</div>
-        <div class="brand-sub">The infinite set</div>
+        <div class="brand-sub">made by <a href="https://piyushs-portfolio.netlify.app/" target="_blank" rel="noopener">abNORMAL</a></div>
       </div>
     </header>
 
     <!-- numbers, top right -->
     <div class="topstats" aria-label="View">
-      <span class="ts"><span class="ts-label">z</span><span class="ts-value" id="div-zoom">1.000</span></span>
-      <span class="ts"><span class="ts-label">iter</span><span class="ts-value" id="div-iter">200</span></span>
-      <span class="ts"><span class="ts-label">render</span><span class="ts-value warm" id="div-render">—</span></span>
+      <span class="ts" title="Zoom (1 = the whole set)"><span class="ts-label">zoom</span><span class="ts-value" id="div-zoom">1.000</span></span>
+      <span class="ts" title="Iterations per pixel"><span class="ts-label">iter</span><span class="ts-value" id="div-iter">200</span></span>
+      <span class="ts" title="Time of the last full frame"><span class="ts-label">render</span><span class="ts-value warm" id="div-render">—</span></span>
     </div>
 
-    <!-- navigation rail, left -->
+    <!-- rail, left: the panel's sections, the gallery and music -->
     <nav class="rail" aria-label="Main">
-      <button class="rail-btn" id="navBtn" onclick="railPanel('visual')" title="Explorer panel (H)">
-        <svg class="ic"><use href="#i-explore" /></svg><span>Explore</span>
+      <button class="rail-btn" data-section="fractal" onclick="railPanel('fractal')" title="Formula and colours (H opens the panel)">
+        <svg class="ic"><use href="#i-sigma" /></svg><span>Fractal</span>
       </button>
-      <button class="rail-btn" onclick="openGallery('featured')" title="Featured spots and what others published (G)">
+      <button class="rail-btn" data-section="effects" onclick="railPanel('effects')" title="Living colours, dream style, Julia preview, names">
+        <svg class="ic"><use href="#i-sparkles" /></svg><span>Effects</span>
+      </button>
+      <button class="rail-btn" data-section="place" onclick="railPanel('place')" title="Where you are, go to coordinates, save and share">
+        <svg class="ic"><use href="#i-pin" /></svg><span>Location</span>
+      </button>
+      <button class="rail-btn" onclick="openGallery()" title="Featured spots, your spots and what others published (G)">
         <svg class="ic"><use href="#i-image" /></svg><span>Gallery</span>
       </button>
-      <button class="rail-btn" onclick="openGallery('mine')" title="Your saved spots">
-        <svg class="ic"><use href="#i-bookmark" /></svg><span>Locations</span>
-      </button>
-      <button class="rail-btn" id="muteBtn" onclick="muteAudio()" title="Background music">
-        <svg class="ic"><use href="#i-music" /></svg><span class="lbl">Music</span>
-      </button>
-      <button class="rail-btn" id="settingsBtn" onclick="railPanel('advanced')" title="Settings">
+      <button class="rail-btn" data-section="settings" onclick="railPanel('settings')" title="Account, controls and other settings">
         <svg class="ic"><use href="#i-settings" /></svg><span>Settings</span>
+      </button>
+      <div class="rail-sep" id="musicSep" hidden></div>
+      <button class="rail-btn small" id="muteBtn" onclick="muteAudio()" title="Background music" hidden>
+        <svg class="ic"><use href="#i-music" /></svg><span class="lbl">Music</span>
       </button>
     </nav>
 
-    <!-- explorer panel, right -->
+    <!-- panel: opens beside the rail at the section chosen there -->
     <div class="panel" id="panel">
-      <div class="panel-tabs" role="tablist">
-        <button class="ptab" role="tab" data-tab="visual" onclick="openPanelTab('visual')"><svg class="ic"><use href="#i-sliders" /></svg><span>Visual</span></button>
-        <button class="ptab" role="tab" data-tab="fractal" onclick="openPanelTab('fractal')"><svg class="ic"><use href="#i-sigma" /></svg><span>Fractal</span></button>
-        <button class="ptab" role="tab" data-tab="advanced" onclick="openPanelTab('advanced')"><svg class="ic"><use href="#i-cpu" /></svg><span>Advanced</span></button>
+      <div class="panel-head">
+        <span class="panel-title" id="panelTitle">Fractal</span>
+        <button class="close-btn" onclick="toggleNav(false)" title="Hide the panel (H)" aria-label="Hide the panel"><svg class="ic"><use href="#i-x" /></svg></button>
       </div>
 
       <div class="panel-body">
-        <!-- Visual -->
-        <section class="pane" data-pane="visual">
+        <!-- Fractal: formula, colours, brightness, detail -->
+        <section class="pane" data-pane="fractal" aria-label="Fractal">
+          <div class="field">
+            <label class="section-label" for="formulaSelect">Formula</label>
+            <select id="formulaSelect" onchange="setFormula(this.value)">
+              <option value="mandelbrot">Mandelbrot</option>
+              <option value="burning">Burning Ship</option>
+              <option value="tricorn">Tricorn</option>
+              <option value="omlet">Omlet</option>
+              <option value="power3">Power 3</option>
+              <option value="power4">Power 4</option>
+              <option value="power5">Power 5</option>
+              <option value="celtic">Celtic</option>
+              <option value="buffalo">Buffalo</option>
+              <option value="perpendicular">Perpendicular</option>
+              <option value="linear">Linear Term</option>
+            </select>
+          </div>
+
+          <div class="theme-head">
+            <span class="section-label">Colours</span>
+            <span class="theme-name" id="themeName"></span>
+          </div>
+          <div class="theme-grid" id="themeStrip" role="listbox" aria-label="Colours"></div>
+          <!-- the palette's state; the grid above is how it is chosen -->
+          <select id="colorSelect" hidden onchange="setPalette(this.value)">
+            <option value="space">Space</option>
+            <option value="aurora">Aurora</option>
+            <option value="psychedelic">Psychedelic</option>
+            <option value="original">Original</option>
+            <option value="ocean">Deep Ocean</option>
+            <option value="lava">Lava</option>
+            <option value="synthwave">Synthwave</option>
+            <option value="forest">Forest</option>
+            <option value="pastel">Pastel</option>
+            <option value="bnw">Black &amp; White</option>
+          </select>
+
+          <div class="slider-row">
+            <svg class="ic"><use href="#i-sun" /></svg>
+            <label for="brightness">Brightness <span id="bright-val" class="hint"></span></label>
+            <input type="range" id="brightness" min="-1" max="2" step="0.05" value="0.5" oninput="setBrightness(this.value)">
+          </div>
+          <div class="slider-row">
+            <svg class="ic"><use href="#i-detail" /></svg>
+            <label for="detail">Detail <span id="detail-val" class="hint">×1.0</span></label>
+            <input type="range" id="detail" min="-1" max="3" step="0.05" value="0" oninput="setDetail(this.value)"
+              title="More iterations: sharper near the set, slower">
+          </div>
+        </section>
+
+        <!-- Effects -->
+        <section class="pane" data-pane="effects" aria-label="Effects" hidden>
           <label class="toggle-row" for="flowToggle" title="The colours flow slowly towards the set; the shapes stay still">
             <svg class="ic"><use href="#i-leaf" /></svg><span>Living colours <kbd>L</kbd></span>
             <input type="checkbox" id="flowToggle" class="switch" onchange="toggleFlow(this.checked)">
@@ -292,84 +346,30 @@
             <svg class="ic"><use href="#i-eye" /></svg><span>Julia preview <kbd>J</kbd></span>
             <input type="checkbox" id="juliaToggle" class="switch" onchange="toggleJulia(this.checked)">
           </label>
-          <label class="toggle-row" for="namesToggle" title="Names of gallery and saved spots on the fractal">
+          <label class="toggle-row" for="namesToggle" title="Names of gallery and saved spots on the fractal; click one to fly there">
             <svg class="ic"><use href="#i-tag" /></svg><span>Names of spots <kbd>N</kbd></span>
             <input type="checkbox" id="namesToggle" class="switch" onchange="toggleNames(this.checked)">
           </label>
-
           <div class="pane-sep"></div>
-
-          <div class="slider-row">
-            <svg class="ic"><use href="#i-sun" /></svg>
-            <label for="brightness">Brightness</label>
-            <input type="range" id="brightness" min="-1" max="2" step="0.05" value="0.5" oninput="setBrightness(this.value)">
-          </div>
-          <div class="slider-row">
-            <svg class="ic"><use href="#i-detail" /></svg>
-            <label for="detail">Detail <span id="detail-val" class="hint">×1.0</span></label>
-            <input type="range" id="detail" min="-1" max="3" step="0.05" value="0" oninput="setDetail(this.value)"
-              title="More iterations: sharper near the set, slower">
-          </div>
           <div class="slider-row">
             <svg class="ic"><use href="#i-play" /></svg>
-            <label for="animSpeed">Animation <span id="anim-val" class="hint">×1.0</span></label>
+            <label for="animSpeed">Motion speed <span id="anim-val" class="hint">×1.0</span></label>
             <input type="range" id="animSpeed" min="-2" max="0" step="0.01" value="0" oninput="setAnimSpeed(this.value)"
-              title="Slow down fly-to, eased zoom, click-to-centre and the journey (×0.01 – ×1)">
+              title="Slows down fly-to, eased zoom, click-to-centre, Auto explore and the journey (×0.01 – ×1)">
           </div>
-
-          <div class="theme-head">
-            <svg class="ic"><use href="#i-palette" /></svg><span>Colour theme</span>
-            <span class="hint theme-name" id="themeName"></span>
-          </div>
-          <div class="themes">
-            <button class="theme-arrow" onclick="scrollThemes(-1)" aria-label="Previous themes"><svg class="ic"><use href="#i-left" /></svg></button>
-            <div class="theme-strip" id="themeStrip" role="listbox" aria-label="Colour theme"></div>
-            <button class="theme-arrow" onclick="scrollThemes(1)" aria-label="More themes"><svg class="ic"><use href="#i-right" /></svg></button>
-          </div>
-          <!-- the palette's state; the strip above is how it is chosen -->
-          <select id="colorSelect" hidden onchange="setPalette(this.value)">
-            <option value="space">Space</option>
-            <option value="aurora">Aurora</option>
-            <option value="psychedelic">Psychedelic</option>
-            <option value="original">Original</option>
-            <option value="ocean">Deep Ocean</option>
-            <option value="lava">Lava</option>
-            <option value="synthwave">Synthwave</option>
-            <option value="forest">Forest</option>
-            <option value="pastel">Pastel</option>
-            <option value="bnw">Black &amp; White</option>
-          </select>
-
-          <div class="pane-sep"></div>
-          <div class="account" id="account"></div>
-          <div class="btn-row three">
-            <button class="btn" onclick="openGallery()" title="Your spots, featured spots and what others published (G)"><svg class="ic"><use href="#i-image" /></svg>Gallery</button>
-            <button class="btn" onclick="saveLocation()" title="Save this view to your spots"><svg class="ic"><use href="#i-bookmark" /></svg>Save spot</button>
-            <button class="btn" onclick="takeSnap()" title="Save a big image (P)"><svg class="ic"><use href="#i-download" /></svg>Save image</button>
-          </div>
+          <p class="pane-note">The autopilots (Auto explore, Infinite journey, Hypnotic mode) are in the bar at the bottom.</p>
         </section>
 
-        <!-- Fractal -->
-        <section class="pane" data-pane="fractal" hidden>
+        <!-- Location: where you are, go to, save and share -->
+        <section class="pane" data-pane="place" aria-label="Location" hidden>
           <div class="field">
-            <label class="section-label" for="formulaSelect">Formula</label>
-            <select id="formulaSelect" onchange="setFormula(this.value)">
-              <option value="mandelbrot">Mandelbrot</option>
-              <option value="burning">Burning Ship</option>
-              <option value="tricorn">Tricorn</option>
-              <option value="omlet">Omlet</option>
-              <option value="power3">Power 3</option>
-              <option value="power4">Power 4</option>
-              <option value="power5">Power 5</option>
-              <option value="celtic">Celtic</option>
-              <option value="buffalo">Buffalo</option>
-              <option value="perpendicular">Perpendicular</option>
-              <option value="linear">Linear Term</option>
-            </select>
-          </div>
-          <div class="field">
-            <div class="section-label">Position <button class="link-btn" onclick="copyLink()" title="Copy a link to this exact view"><svg class="ic"><use href="#i-link" /></svg>copy link</button></div>
+            <div class="section-label">You are at</div>
             <div class="pos-value" id="div-pos">-0.5, 0</div>
+          </div>
+          <div class="btn-row three">
+            <button class="btn" onclick="copyLink()" title="Copy a link to this exact view"><svg class="ic"><use href="#i-link" /></svg>Copy link</button>
+            <button class="btn" onclick="saveLocation()" title="Save this view to your spots"><svg class="ic"><use href="#i-bookmark" /></svg>Save spot</button>
+            <button class="btn" onclick="takeSnap()" title="Save a big image (P)"><svg class="ic"><use href="#i-download" /></svg>Save image</button>
           </div>
           <div class="pane-sep"></div>
           <div class="section-label">Go to coordinates</div>
@@ -388,11 +388,13 @@
           </form>
         </section>
 
-        <!-- Advanced -->
-        <section class="pane" data-pane="advanced" hidden>
-          <div class="slider-row">
-            <svg class="ic"><use href="#i-sliders" /></svg>
-            <label for="scrollMode">Scroll does</label>
+        <!-- Settings -->
+        <section class="pane" data-pane="settings" aria-label="Settings" hidden>
+          <div class="section-label">Account</div>
+          <div class="account" id="account"></div>
+          <div class="pane-sep"></div>
+          <div class="field">
+            <label class="section-label" for="scrollMode">Mouse wheel / trackpad scroll</label>
             <select id="scrollMode" onchange="setScrollMode(this.value)">
               <option value="auto">Auto (wheel zooms, trackpad pans)</option>
               <option value="zoom">Always zoom</option>
@@ -443,23 +445,22 @@
             </div>
           </details>
 
-          <div class="panel-foot">made by <a href="https://piyushs-portfolio.netlify.app/" target="_blank">abNORMAL</a> · also thanks to claude and gpt :)</div>
+          <div class="panel-foot">made by <a href="https://piyushs-portfolio.netlify.app/" target="_blank" rel="noopener">abNORMAL</a> · also thanks to claude and gpt :)</div>
         </section>
       </div>
-      <button class="panel-collapse" onclick="toggleNav(false)" title="Hide the panel (H)" aria-label="Hide the panel"><svg class="ic"><use href="#i-up" /></svg></button>
     </div>
 
-    <!-- where we are, bottom left -->
-    <button class="loc-card" id="locCard" onclick="copyLink()" title="Copy a link to this view">
-      <span class="loc-label">Location</span>
-      <span class="loc-name" id="locName">Overview</span>
-      <span class="loc-pos" id="locPos">-0.5, 0</span>
+    <!-- name of the spot you are at, bottom left (only when there is one) -->
+    <button class="loc-card" id="locCard" onclick="copyLink()" title="Copy a link to this view" hidden>
+      <span class="loc-label">You are at</span>
+      <span class="loc-name" id="locName"></span>
+      <span class="loc-pos"><span id="locPos"></span><svg class="ic"><use href="#i-link" /></svg></span>
     </button>
 
     <!-- autopilots, bottom centre -->
     <div class="dock" id="dock" role="group" aria-label="Autopilot">
       <button class="dock-btn" id="exploreBtn" onclick="toggleExplore()" title="Fly slowly from one interesting place to the next (E)">
-        <svg class="ic"><use href="#i-play" /></svg><span class="lbl">Auto explore</span>
+        <svg class="ic"><use href="#i-explore" /></svg><span class="lbl">Auto explore</span>
       </button>
       <button class="dock-btn" id="journeyBtn" onclick="toggleJourney()" title="Zoom on and on into detailed places, without stopping (Shift+E)">
         <svg class="ic"><use href="#i-infinity" /></svg><span class="lbl">Infinite Journey</span>
@@ -496,19 +497,19 @@
     </div>
   </main>
 
-  <audio id="stay" src="./STAY.mp3" loop></audio>
+  <audio id="stay" src="./STAY.mp3" loop preload="metadata"></audio>
 
-  <script src="formulas.js?v=51"></script>
-  <script src="palettes.js?v=51"></script>
-  <script src="data.js?v=51"></script>
-  <script src="controls.js?v=51"></script>
-  <script src="spots.js?v=51"></script>
-  <script src="bigfixed.js?v=51"></script>
-  <script src="renderer.js?v=51"></script>
-  <script src="julia.js?v=51"></script>
-  <script src="app.js?v=51"></script>
-  <script src="ui.js?v=51"></script>
-  <script type="module" src="cloud.js?v=51"></script>
+  <script src="formulas.js?v=55"></script>
+  <script src="palettes.js?v=55"></script>
+  <script src="data.js?v=55"></script>
+  <script src="controls.js?v=55"></script>
+  <script src="spots.js?v=55"></script>
+  <script src="bigfixed.js?v=55"></script>
+  <script src="renderer.js?v=55"></script>
+  <script src="julia.js?v=55"></script>
+  <script src="app.js?v=55"></script>
+  <script src="ui.js?v=55"></script>
+  <script type="module" src="cloud.js?v=55"></script>
 </body>
 
 </html>

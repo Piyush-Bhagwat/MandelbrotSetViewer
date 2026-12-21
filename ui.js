@@ -4,41 +4,42 @@
 // view on it, and the location card. Loaded after app.js; app.js calls uiPaletteChanged,
 // uiFormulaChanged and updateHud (each guarded, they don't exist while app.js runs init()).
 
-// ─── Panel tabs ──────────────────────────────────────────────────────────────
-const PANEL_TABS = ['visual', 'fractal', 'advanced'];
-let panelTab = PANEL_TABS.includes(localStorage.getItem('panelTab')) ? localStorage.getItem('panelTab') : 'visual';
+// ─── Panel sections ──────────────────────────────────────────────────────────
+// The rail's Fractal / Effects / Location / Settings buttons are the panel's tabs: each opens the
+// panel at its section, or closes it when that section is already showing.
+const PANEL_TABS = { fractal: 'Fractal', effects: 'Effects', place: 'Location', settings: 'Settings' };
+let panelTab = PANEL_TABS[localStorage.getItem('panelTab')] ? localStorage.getItem('panelTab') : 'fractal';
 
-/** Open the panel at a tab (rail Settings → advanced). */
 function openPanelTab(tab) {
-  if (!PANEL_TABS.includes(tab)) return;
+  if (!PANEL_TABS[tab]) return;
   panelTab = tab;
   localStorage.setItem('panelTab', tab);
-  document.querySelectorAll('.ptab').forEach(b => {
-    const on = b.dataset.tab === tab;
-    b.classList.toggle('on', on);
-    b.setAttribute('aria-selected', on);
-  });
   document.querySelectorAll('.pane').forEach(p => { p.hidden = p.dataset.pane !== tab; });
-  document.body.dataset.tab = tab;                    // lights Explore or Settings in the rail (CSS)
+  document.getElementById('panelTitle').textContent = PANEL_TABS[tab];
   if (!navOpen) toggleNav(true);
-  if (tab === 'fractal') fillGoto();
-  placePanelPointer();
+  uiPanelChanged();
+  if (tab === 'place') fillGoto();
 }
 
-// The panel's little pointer points at the rail button that opened it (Explore or Settings).
-function placePanelPointer() {
-  const btn = document.getElementById(panelTab === 'advanced' ? 'settingsBtn' : 'navBtn');
+function railPanel(tab) {
+  if (navOpen && panelTab === tab) return toggleNav(false);
+  openPanelTab(tab);
+}
+
+// Called by toggleNav (controls.js) too: lights the rail button of the open section and points
+// the panel's little pointer at it.
+function uiPanelChanged() {
+  document.querySelectorAll('.rail-btn[data-section]').forEach(b => {
+    const on = navOpen && b.dataset.section === panelTab;
+    b.classList.toggle('on', on);
+    b.setAttribute('aria-expanded', on);
+  });
+  localStorage.setItem('panelOpen', navOpen ? '1' : '0');
+  if (!navOpen) return;
+  const btn = document.querySelector(`.rail-btn[data-section="${panelTab}"]`);
   const panel = document.getElementById('panel');
   const y = btn.getBoundingClientRect().top + btn.offsetHeight / 2 - panel.offsetTop;
   panel.style.setProperty('--pointer-y', Math.max(18, Math.min(y, panel.offsetHeight - 18)) - 6 + 'px');
-}
-
-// Rail buttons Explore (Visual or Fractal tab) and Settings (Advanced): open the panel there, or
-// close it when it is already showing that.
-function railPanel(which) {
-  const mine = which === 'advanced' ? panelTab === 'advanced' : panelTab !== 'advanced';
-  if (navOpen && mine) return toggleNav(false);
-  openPanelTab(which === 'advanced' ? 'advanced' : (panelTab === 'advanced' ? 'visual' : panelTab));
 }
 
 // ─── Shared colouring (CPU), like the display shader ────────────────────────
@@ -124,23 +125,25 @@ function buildThemes() {
     b.setAttribute('role', 'option');
     b.setAttribute('aria-label', opt.textContent);
     b.onclick = () => setPalette(name);
+    const dot = document.createElement('span');
+    dot.className = 'theme-dot';
     const img = document.createElement('img');
     img.alt = '';
     img.src = themePreview(name);
-    b.appendChild(img);
+    dot.appendChild(img);
     if (paletteFx(PALETTES[name]).flow) {
       const tag = document.createElement('span');
       tag.className = 'theme-tag';
       tag.textContent = '∿';
-      b.appendChild(tag);
+      tag.title = 'Flows (Living colours)';
+      dot.appendChild(tag);
     }
+    const label = document.createElement('span');
+    label.className = 'theme-label';
+    label.textContent = opt.textContent.replace('Black & White', 'B & W').replace('Deep Ocean', 'Ocean');
+    b.append(dot, label);
     strip.appendChild(b);
   }
-}
-
-function scrollThemes(dir) {
-  const strip = document.getElementById('themeStrip');
-  strip.scrollBy({ left: dir * strip.clientWidth * 0.9, behavior: 'smooth' });
 }
 
 function uiPaletteChanged() {
@@ -150,12 +153,6 @@ function uiPaletteChanged() {
     const on = b.dataset.theme === currentColor;
     b.classList.toggle('on', on);
     b.setAttribute('aria-selected', on);
-    if (on) {
-      const strip = b.parentElement, l = b.offsetLeft - strip.offsetLeft;
-      if (l < strip.scrollLeft || l + b.offsetWidth > strip.scrollLeft + strip.clientWidth) {
-        strip.scrollTo({ left: l - strip.clientWidth / 2 + b.offsetWidth / 2, behavior: 'smooth' });
-      }
-    }
   });
   colourMinimap();
 }
@@ -244,11 +241,11 @@ document.getElementById('minimap').addEventListener('click', e => {
 });
 
 // ─── Location card ───────────────────────────────────────────────────────────
-// Name of the gallery or saved spot the view is at (on screen near the middle, at a similar
-// depth), else "The whole set" near Home, else "Unknown region"; and the centre, short.
+// Shown only while the view is at a gallery or saved spot (near the middle of the screen, at a
+// similar depth): its name and the centre, short. Click copies a link.
 let hudTime = 0;
 function locationName() {
-  if (view.zoom < 2.5) return 'The whole set';
+  if (view.zoom < 2.5) return '';
   const widthC = 4 / view.zoom;
   let best = null, bestScore = Infinity;
   for (const loc of locations) {
@@ -261,7 +258,7 @@ function locationName() {
     const score = d + 0.15 * Math.abs(r);
     if (score < bestScore) { bestScore = score; best = loc; }
   }
-  return best ? best.name : 'Unknown region';
+  return best ? best.name : '';
 }
 
 function updateHud(now) {
@@ -269,15 +266,27 @@ function updateHud(now) {
   if (now - hudTime < 200) return;
   hudTime = now;
   if (document.activeElement && document.activeElement.tagName === 'SELECT') return; // see updateStats
-  setText(document.getElementById('locName'), locationName());
+  const name = locationName();
+  document.getElementById('locCard').hidden = !name;
+  if (!name) return;
+  setText(document.getElementById('locName'), name);
   const digits = Math.min(Math.max(fxDigitsFor(view.zoom) - 5, 7), 14);
   setText(document.getElementById('locPos'), `${fxToString(view.cx, digits)}, ${fxToString(view.cy, digits)}`);
 }
 
 // ─── Start ───────────────────────────────────────────────────────────────────
+// The panel stays as it was left; phones always start with the sheet closed.
 openPanelTab(panelTab);
-toggleNav(!window.matchMedia('(max-width: 600px)').matches);   // phones start with the sheet closed
+toggleNav(localStorage.getItem('panelOpen') !== '0' && !window.matchMedia('(max-width: 600px)').matches);
 buildThemes();
+showBrightness();
 uiPaletteChanged();
 toggleMinimap(minimapOn);
-window.addEventListener('resize', () => { if (minimapOn) renderMinimap(); placePanelPointer(); });
+window.addEventListener('resize', () => { if (minimapOn) renderMinimap(); uiPanelChanged(); });
+
+// Brightness as a number next to its label (0 = the classic look).
+function showBrightness() {
+  const v = +document.getElementById('brightness').value;
+  document.getElementById('bright-val').textContent = (v > 0 ? '+' : '') + v.toFixed(1);
+}
+document.getElementById('brightness').addEventListener('input', showBrightness);

@@ -27,14 +27,24 @@ function muteAudio() {
   }
 }
 
-// The Explorer panel (right; a bottom sheet on phones). While it is open the rail lights
-// Explore, or Settings for the Advanced tab (body.panel-open + data-tab, see style.css).
+// The panel (beside the rail; a bottom sheet on phones). While it is open the rail lights
+// the button of the open section (ui.js, uiPanelChanged).
 function toggleNav(open) {
   const panel = document.getElementById('panel');
   navOpen = typeof open === 'boolean' ? open : panel.classList.contains('hidden');
   panel.classList.toggle('hidden', !navOpen);
   document.body.classList.toggle('panel-open', navOpen);
+  if (typeof uiPanelChanged === 'function') uiPanelChanged();
 }
+
+// The Music button shows only when STAY.mp3 is there (it is not in git, so the published site
+// has none).
+function showMusicButton() {
+  document.getElementById('muteBtn').hidden = false;
+  document.getElementById('musicSep').hidden = false;
+}
+stay.addEventListener('loadedmetadata', showMusicButton);
+if (stay.readyState >= 1) showMusicButton();
 // Phones start with the panel closed, so the fractal gets the whole screen.
 if (window.matchMedia('(max-width: 600px)').matches) toggleNav(false);
 else toggleNav(true);

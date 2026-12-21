@@ -7,7 +7,7 @@ Read this before starting any task. Log every change here (see the rules in [CLA
 - GPU rendering with WebGL2, smooth colouring, 11 formulas, 8 palettes (Space with stars is the default), gallery of presets.
 - Spots: Google sign-in with Firebase; saved spots go to Firestore when signed in (localStorage when not), can be published to the Explore list; local spots are moved to the account on sign-in. Gallery window with pictures (Cloudinary), Detail and colours saved with spots, links to spots. All 2026-12-20 work is committed and pushed to `main`.
 - Mood features (2026-12-20, committed and pushed to `main`): Living colours, Aurora and Psychedelic palettes, Dream style, Infinite journey, Hypnotic mode.
-- **New interface (2026-12-20/21) on branch `ui-redesign`, committed and pushed to GitHub, not merged into `main`**: owner's mockup (violet glass, left rail with the tabbed panel opening beside it, location card, autopilot dock, overview map).
+- **New interface (2026-12-20/21) on branch `ui-redesign`, committed and pushed to GitHub, not merged into `main`**: owner's mockup (violet glass, left rail whose sections open the panel beside it, location card, autopilot dock, overview map).
 - Phases 0, 1, 2 and the main part of 4 are on `main` and pushed, including the 2026-12-19 work (name fade, 4 formulas, Save image, Auto explore; commit 6a4e264).
 - Owner decisions (2026-12-18): deep zoom target is ~1e30; Phase 3 (deeper) not needed for now; keep the axes and zoom definition; Animation slider stays logarithmic.
 
@@ -26,6 +26,20 @@ Read this before starting any task. Log every change here (see the rules in [CLA
 ## Change log
 
 Newest first. Format: date – what and why – files – open points.
+
+### 2026-12-21 – Rail holds the panel's sections; regrouped for easier use (branch `ui-redesign`)
+- Owner: move the panel's tabs into the rail so it is consistent, improve the UX (the mockup was only inspiration), shrink the title and bring back "made by abNORMAL", show the location card only when it has a name. Followed a review that found "Explore" meaning three things, duplicate Gallery buttons, a Visual tab holding the account and saving, a dead Music button on the published site, too many cryptic icons and faint text.
+- **Rail = sections.** Fractal (formula, colour grid, Brightness, Detail), Effects (Living colours + flow speed, Dream, Julia, Names, Motion speed), Location (where you are, Copy link / Save spot / Save image, Go to coordinates), Gallery (opens the window), Settings (account, scroll setting, overview map, full screen, about, controls, credits). Clicking a section opens the panel there, again closes it. The horizontal tabs are gone; the panel has a heading with the section name and a × close button; its pointer follows the lit rail button. Open/closed and section are remembered (phones start closed).
+- **Names:** the rail no longer has an "Explore" (it opened settings); the gallery's "Explore" tab is now "Community"; the Animation slider is "Motion speed"; Auto explore got the planet icon instead of a play triangle (looked like music).
+- **Colours:** the scrolling strip with arrows became a 5×2 grid of round previews with names under them.
+- **Brightness** shows its value. Text is easier to read: `--muted` 0.5 → 0.64, `--faint` 0.32 → 0.45, glass 0.66 → 0.8 opaque.
+- **Title** smaller (13 px, logo 38 px); the subtitle is now "made by abNORMAL" with the portfolio link (also on phones). The credit stays at the bottom of Settings too.
+- **Location card** only shows while the view is at a gallery/saved spot ("You are at Seahorse Valley", coordinates, link icon; click copies a link). No more "Unknown region" / "The whole set".
+- **Music** button only appears when `STAY.mp3` loads (`preload=metadata`), under a divider in the rail; the published site has no mp3, so it no longer shows a dead button.
+- **Dock** keeps its labels down to 960 px (was 1200); between 960 and 1200 px the map shrinks to 170×116 and the location card to 220 px so they don't collide. Close buttons no longer turn on hover (half-turned × looked like +).
+- Checked in the built-in browser at ~1390×990 and 375×812: every section, rail toggling and pointer, colour grid, Brightness value, location card at Seahorse Valley (hidden elsewhere), Music shown with the local mp3, Gallery tabs, phone sheet and tab bar; no console errors from the final version.
+- Not checked: Music hidden without the mp3 (the file is present here), widths between 900 and 1200 px by eye, a real phone, signed-in account row in Settings.
+- Files: `index.html`, `style.css`, `ui.js`, `controls.js` (cache version 55), `CLAUDE.md`, `progress.md`.
 
 ### 2026-12-21 – Interface fixes after the owner's review (branch `ui-redesign`)
 - Render time is written by size (`durationText` in app.js): "32.4 ms", "898 ms", "1.24 s", "2 min 5 s", "1 h 3 min".

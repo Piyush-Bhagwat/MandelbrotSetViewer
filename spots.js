@@ -340,7 +340,12 @@ function renderAccount() {
 
 async function signIn() {
   if (!window.cloud) return;
-  try { await window.cloud.signIn(); } catch (e) { cloudFail('Sign-in', e); }
+  try {
+    await window.cloud.signIn();
+  } catch (e) {
+    if (e.quiet) { console.warn('Sign-in', e); toast('Sign-in window closed before it finished. Try again?', 4000); }
+    else cloudFail('Sign-in', e);
+  }
 }
 
 // Copy local spots that this account hasn't received yet (once per spot per account).

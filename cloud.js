@@ -10,7 +10,7 @@
 //   public (bool), createdAt, updatedAt (server time).
 //   thumb: URL of a small picture on Cloudinary (set when the spot is first published).
 // Rules: firestore.rules. Indexes: firestore.indexes.json (Explore's queries need two).
-import { firebaseConfig, cloudinaryConfig } from './firebase-config.js?v=32';
+import { firebaseConfig, cloudinaryConfig } from './firebase-config.js?v=56';
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-app.js';
 import {
   getAuth, onAuthStateChanged, GoogleAuthProvider, signInWithPopup, signInWithRedirect,
@@ -87,7 +87,10 @@ const cloud = {
       // Popups blocked (some phones / in-app browsers): go through a redirect instead.
       if (e.code === 'auth/popup-blocked' || e.code === 'auth/operation-not-supported-in-this-environment') {
         await signInWithRedirect(auth, provider);
-      } else if (e.code !== 'auth/popup-closed-by-user' && e.code !== 'auth/cancelled-popup-request') {
+      } else if (e.code === 'auth/popup-closed-by-user') {
+        // Also what a lost hand-back looks like, so say something instead of nothing.
+        throw Object.assign(new Error('The sign-in window closed before it finished'), { code: e.code, quiet: true });
+      } else if (e.code !== 'auth/cancelled-popup-request') {
         throw e;
       }
     }

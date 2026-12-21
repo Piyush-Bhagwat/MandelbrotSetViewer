@@ -1,0 +1,5 @@
+{
+  "rewrites": [
+    { "source": "/__/auth/:path*", "destination": "https://chatapp-6853b.firebaseapp.com/__/auth/:path*" }
+  ]
+}

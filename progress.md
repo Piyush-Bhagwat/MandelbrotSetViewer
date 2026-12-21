@@ -13,6 +13,7 @@ Read this before starting any task. Log every change here (see the rules in [CLA
 
 ## Next up
 
+- **Owner, Google Cloud console (project `chatapp-6853b`) → APIs & Services → Credentials → the OAuth 2.0 "Web client (auto created by Google Service)" → Authorized redirect URIs: add `https://mandelbrot-set-viewer.vercel.app/__/auth/handler`.** Sign-in on the published site needs it (see 2026-12-21, sign-in fix). Then try signing in there.
 - Owner: try the new interface on the published site and on a phone (Music should be hidden there, since the mp3 isn't published).
 - **Owner, Firebase console (project `chatapp-6853b`, or a new one: then replace `firebase-config.js` and `.firebaserc`):** Authentication → Sign-in method → enable Google; Authentication → Settings → Authorized domains: add the site's domain (localhost is there by default); Firestore → Rules: paste `firestore.rules`; Firestore → Indexes: create the two in `firestore.indexes.json` (or click the link the console prints when Explore first loads). Or `firebase deploy --only firestore` with the CLI.
 - Then test sign-in, saving, publishing and the move of local spots with a real Google account.
@@ -26,6 +27,14 @@ Read this before starting any task. Log every change here (see the rules in [CLA
 ## Change log
 
 Newest first. Format: date – what and why – files – open points.
+
+### 2026-12-21 – Sign-in on the published site (Vercel)
+- Owner: on https://mandelbrot-set-viewer.vercel.app the Google popup opens, the account is chosen, then nothing happens.
+- Checked: the Vercel domain is in Firebase's authorized domains; the site serves the current files; no special headers. Cause (Firebase's "redirect best practices" page): the sign-in pages ran on `chatapp-6853b.firebaseapp.com`, a different site, and Chrome 115+, Firefox 109+ and Safari 16.1+ block the third-party storage Firebase uses to hand the result back, so the page never learned who signed in. The redirect fallback (used when a popup is blocked, e.g. on phones) is broken the same way. The code also swallowed the "popup closed" error, so nothing at all was shown.
+- Fix (Firebase's option "proxy auth requests"): new `vercel.json` rewrites `/__/auth/*` to `https://chatapp-6853b.firebaseapp.com/__/auth/*` (Vercel proxies external rewrites, no redirect), and `firebase-config.js` sets `authDomain` to the page's own host on `mandelbrot-set-viewer.vercel.app` (`PROXIED_AUTH_HOSTS`); localhost keeps the firebaseapp.com domain. A popup that closes without a result now shows a toast ("Sign-in window closed before it finished").
+- **Owner must add the redirect URI** `https://mandelbrot-set-viewer.vercel.app/__/auth/handler` to the OAuth client (see Next up); until then Google answers `redirect_uri_mismatch` on the published site.
+- Checked: Firebase's helper files exist at firebaseapp.com/__/auth/ (handler, iframe, their .js); local site still loads Firebase (ready, no errors). Not checked: the rewrite on Vercel and a real sign-in (needs the deploy, the redirect URI and the owner's Google account). Other hosts (Vercel preview URLs) are not proxied and not authorized.
+- Files: `vercel.json` (new), `firebase-config.js`, `cloud.js`, `spots.js` (cache version 56), `CLAUDE.md`, `progress.md`.
 
 ### 2026-12-21 – Rail holds the panel's sections; regrouped for easier use (branch `ui-redesign`)
 - Owner: move the panel's tabs into the rail so it is consistent, improve the UX (the mockup was only inspiration), shrink the title and bring back "made by abNORMAL", show the location card only when it has a name. Followed a review that found "Explore" meaning three things, duplicate Gallery buttons, a Visual tab holding the account and saving, a dead Music button on the published site, too many cryptic icons and faint text.

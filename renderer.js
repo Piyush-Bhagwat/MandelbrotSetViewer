@@ -35,6 +35,15 @@ const FORMULA_IDS = {
 const FORMULA_DEGREE = [2, 2, 2, 3, 2, 2, 2, 4, 5, 2, 2];
 const ESCAPE_RADIUS = 256.0;
 const DF64_STEP = 2e-5;
+// BLA (bilinear approximation, Zhuoran / Heiland-Allen): while a pixel's delta dz is tiny next
+// to the reference, l steps of the perturbation formula are linear in (dz, dc) to working
+// precision: dz_{m+l} = A dz_m + B dc. A table of such steps (l = 1, 2, 4, ... built from the
+// reference orbit) lets a pixel skip many iterations at once. Only for formulas whose step is
+// complex-analytic (degree here); Tricorn's conjugate would need 2x2 real matrices.
+const BLA_FORMULAS = { mandelbrot: 2, power3: 3, power4: 4 };
+let BLA_EPS_FAST = 2 ** -24;                  // allowed relative size of the dropped terms (fast mode)
+let BLA_EPS_PRECISE = 2 ** -44;               // ... precise mode (tested 2026-12-23: -40 left 0.1 % of pixels off at 1e31)
+const BLA_MAX_LEVELS = 24;
 let INTERIOR_EPS = 1e-8;                      // interior detection: |dz_n/dz_1|^2 below this = inside
 const MODE_F32 = 0, MODE_DF64 = 1, MODE_PERTURB = 2, MODE_PERTURB_DF = 3;
 const MODE_COST = [1, 10, 2, 14];             // rough cost of one iteration, relative to float32
@@ -93,13 +102,14 @@ void main() {
   gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);
 }`;
 
-function computeSource(formulaId, mode, interiorEps = INTERIOR_EPS) {
+function computeSource(formulaId, mode, interiorEps = INTERIOR_EPS, bla = false) {
   return `#version 300 es
 precision highp float;
 precision highp int;
 #define FORMULA ${formulaId}
 #define MODE ${mode}
 #define INTERIOR ${interiorEps > 0 ? 1 : 0}
+#define BLA ${bla ? 1 : 0}
 
 uniform vec2 uCenterHi;   // view centre, high float32 part
 uniform vec2 uCenterLo;   // view centre, low part (centre = hi + lo)
@@ -283,6 +293,40 @@ uniform vec2 uStepLo;             // uStep = hi, this = lo (precise mode)
 
 vec4 refZ4(int m) { return texelFetch(uOrbit, ivec2(m % ${ORBIT_TEX_W}, m / ${ORBIT_TEX_W}), 0); }
 vec2 refZ(int m) { return refZ4(m).xy; }
+
+#if BLA
+// BLA table (see _buildBla): level k holds steps of 2^k iterations starting at reference index
+// m = 1 + j 2^k. R is the largest delta (max-norm, times uBlaScale) for which a step is valid;
+// it never grows with the level at the same m, so the search stops at the first invalid level.
+uniform highp sampler2D uBlaR;    // per entry: (R fast, R precise)
+uniform highp sampler2D uBlaC;    // 2 texels per entry: (A.re, A.im, B.re, B.im) high parts, low parts
+uniform int uBlaLevels;           // 0 = no table
+uniform int uBlaOff[${BLA_MAX_LEVELS}];
+uniform int uBlaCount[${BLA_MAX_LEVELS}];
+uniform float uBlaScale;          // delta units -> table units
+ivec2 blaAt(int e) { return ivec2(e % ${ORBIT_TEX_W}, e / ${ORBIT_TEX_W}); }
+// After a failed search the delta has usually outgrown the table until the next rebase, and a
+// failed search costs about a fast step, so wait this many iterations before the next one.
+const int BLA_RETRY = 16;
+// Level 0 (one step) is never used: it costs more than the plain step it replaces.
+int blaFind(int m, float dn) {
+  int mm = m - 1, best = -1;
+  if (mm < 0) return -1;
+  for (int k = 1; k < uBlaLevels; k++) {
+    if ((mm & ((1 << k) - 1)) != 0) break;
+    int j = mm >> k;
+    if (j >= uBlaCount[k]) break;
+#if MODE == 2
+    float R = texelFetch(uBlaR, blaAt(uBlaOff[k] + j), 0).x;
+#else
+    float R = texelFetch(uBlaR, blaAt(uBlaOff[k] + j), 0).y;
+#endif
+    if (!(dn < R)) break;
+    best = k;
+  }
+  return best;
+}
+#endif
 #endif
 
 #if MODE == 2
@@ -290,6 +334,18 @@ vec2 refZ(int m) { return refZ4(m).xy; }
 vec2 cmul(vec2 a, vec2 b) { return vec2(a.x * b.x - a.y * b.y, a.x * b.y + a.y * b.x); }
 
 // dz' = f(Z + dz) - f(Z) + dc
+// F with dz' = dz F + dc (before Tricorn's conjugate); see pfactorD.
+vec2 pfactor(vec2 Z, vec2 dz) {
+#if FORMULA == 3
+  return 3.0 * cmul(Z, Z) + 3.0 * cmul(Z, dz) + cmul(dz, dz);
+#elif FORMULA == 7
+  vec2 Z2 = cmul(Z, Z), d2 = cmul(dz, dz);
+  return 4.0 * cmul(Z2, Z) + 6.0 * cmul(Z2, dz) + 4.0 * cmul(Z, d2) + cmul(d2, dz);
+#else
+  return 2.0 * Z + dz;
+#endif
+}
+
 vec2 pstep(vec2 Z, vec2 dz, vec2 dc) {
 #if FORMULA == 2
   vec2 t = cmul(dz, 2.0 * Z + dz);                                 // tricorn: conj(z^2)
@@ -311,19 +367,40 @@ void main() {
   vec2 Zm = refZ(1);
   if (inMainBulbs(Zm + dc)) { outValue = 0u; return; }   // Z_1 = C, so c = Z_1 + dc
   vec2 dz = dc;
-  for (int n = 0; n < uMaxIter; n++) {
+  int it = 0;                       // iterations done (a BLA step counts as several)
+#if BLA
+  int blaNext = uBlaLevels > 1 ? 0 : uMaxIter;      // next iteration to look for a BLA step
+#endif
+  while (it < uMaxIter) {
+    int l = 1;
+#if BLA
+    int k = -1;
+    if (it >= blaNext) {
+      k = blaFind(m, max(abs(dz.x), abs(dz.y)) * uBlaScale);
+      if (k < 0) blaNext = it + BLA_RETRY;
+    }
+    if (k >= 0) {
+      vec4 ab = texelFetch(uBlaC, blaAt(2 * (uBlaOff[k] + ((m - 1) >> k))), 0);
+      dz = cmul(ab.xy, dz) + cmul(ab.zw, dc);
+      l = 1 << k;
+    } else
+#endif
     dz = pstep(Zm, dz, dc);
-    m++;
+    m += l;
+    it += l;
     Zm = refZ(m);
     vec2 z = Zm + dz;
     float mag = dot(z, z);
-    if (mag > ESC2) { outValue = encode(n, mag); return; }
+    if (mag > ESC2) { outValue = encode(it - 1, mag); return; }
     // Rebase (compare with max-norms: squares of tiny deltas would underflow).
     vec2 az = abs(z), ad = abs(dz);
     if (max(az.x, az.y) < max(ad.x, ad.y) || m >= uRefLen - 1) {
       dz = z;
       m = 0;
       Zm = vec2(0.0);
+#if BLA
+      if (uBlaLevels > 1) blaNext = 0;
+#endif
     }
   }
   outValue = 0u;
@@ -344,18 +421,20 @@ void cdMul(vec2 ar, vec2 ai, vec2 br, vec2 bi, out vec2 rr, out vec2 ri) {
 }
 
 // w' = (f(Z + S w) - f(Z)) / S + wc, all df64 complex (re, im)
-void pstepD(vec2 Zr, vec2 Zi, inout vec2 wr, inout vec2 wi, vec2 cr, vec2 ci) {
+// The step is w' = w F + wc with F = (f(Z + dz) - f(Z)) / dz (conjugated for Tricorn).
+// pfactorD gives F; a BLA step has the same form with F = A and wc times B, so both paths
+// share the expensive multiply (pixels of a GPU warp that take different paths wait for
+// each other otherwise).
+void pfactorD(vec2 Zr, vec2 Zi, vec2 wr, vec2 wi, out vec2 sr, out vec2 si) {
   vec2 dr = uScale * wr, di = uScale * wi;          // dz = S w (exact: S is a power of two)
-  vec2 tr, ti;
 #if FORMULA == 3
   vec2 z2r, z2i, zdr, zdi, d2r, d2i;
   cdMul(Zr, Zi, Zr, Zi, z2r, z2i);
   cdMul(Zr, Zi, dr, di, zdr, zdi);
   cdMul(dr, di, dr, di, d2r, d2i);
   vec2 three = vec2(3.0, 0.0);
-  vec2 sr = dsAdd(dsAdd(dsMul(three, z2r), dsMul(three, zdr)), d2r);
-  vec2 si = dsAdd(dsAdd(dsMul(three, z2i), dsMul(three, zdi)), d2i);
-  cdMul(wr, wi, sr, si, tr, ti);                    // w (3Z^2 + 3Z dz + dz^2)
+  sr = dsAdd(dsAdd(dsMul(three, z2r), dsMul(three, zdr)), d2r);  // 3Z^2 + 3Z dz + dz^2
+  si = dsAdd(dsAdd(dsMul(three, z2i), dsMul(three, zdi)), d2i);
 #elif FORMULA == 7
   vec2 z2r, z2i, z3r, z3i, d2r, d2i, d3r, d3i, a1r, a1i, a2r, a2i;
   cdMul(Zr, Zi, Zr, Zi, z2r, z2i);
@@ -365,14 +444,20 @@ void pstepD(vec2 Zr, vec2 Zi, inout vec2 wr, inout vec2 wi, vec2 cr, vec2 ci) {
   cdMul(z2r, z2i, dr, di, a1r, a1i);                // Z^2 dz
   cdMul(Zr, Zi, d2r, d2i, a2r, a2i);                // Z dz^2
   vec2 four = vec2(4.0, 0.0), six = vec2(6.0, 0.0);
-  vec2 sr = dsAdd(dsAdd(dsMul(four, z3r), dsMul(six, a1r)), dsAdd(dsMul(four, a2r), d3r));
-  vec2 si = dsAdd(dsAdd(dsMul(four, z3i), dsMul(six, a1i)), dsAdd(dsMul(four, a2i), d3i));
-  cdMul(wr, wi, sr, si, tr, ti);                    // w (4Z^3 + 6Z^2 dz + 4Z dz^2 + dz^3)
+  sr = dsAdd(dsAdd(dsMul(four, z3r), dsMul(six, a1r)), dsAdd(dsMul(four, a2r), d3r)); // 4Z^3 + 6Z^2 dz + 4Z dz^2 + dz^3
+  si = dsAdd(dsAdd(dsMul(four, z3i), dsMul(six, a1i)), dsAdd(dsMul(four, a2i), d3i));
 #else
-  cdMul(wr, wi, dsAdd(2.0 * Zr, dr), dsAdd(2.0 * Zi, di), tr, ti); // w (2Z + dz)
+  sr = dsAdd(2.0 * Zr, dr);                         // 2Z + dz
+  si = dsAdd(2.0 * Zi, di);
+#endif
+}
+
+void pstepD(vec2 Zr, vec2 Zi, inout vec2 wr, inout vec2 wi, vec2 cr, vec2 ci) {
+  vec2 sr, si, tr, ti;
+  pfactorD(Zr, Zi, wr, wi, sr, si);
+  cdMul(wr, wi, sr, si, tr, ti);
 #if FORMULA == 2
   ti = -ti;                                         // tricorn: conj
-#endif
 #endif
   wr = dsAdd(tr, cr);
   wi = dsAdd(ti, ci);
@@ -387,19 +472,53 @@ void main() {
   vec4 Z = refZ4(1);
   if (inMainBulbs(Z.xy + uScale * vec2(cr.x, ci.x))) { outValue = 0u; return; }
   vec2 wr = cr, wi = ci;
-  for (int n = 0; n < uMaxIter; n++) {
-    pstepD(Z.xz, Z.yw, wr, wi, cr, ci);
-    m++;
+  int it = 0;                       // iterations done (a BLA step counts as several)
+#if BLA
+  int blaNext = uBlaLevels > 1 ? 0 : uMaxIter;      // next iteration to look for a BLA step
+#endif
+  while (it < uMaxIter) {
+    int l = 1;
+    bool skipped = false;
+#if BLA
+    int k = -1;
+    if (it >= blaNext) {
+      k = blaFind(m, max(abs(wr.x), abs(wi.x)) * uBlaScale);
+      if (k < 0) blaNext = it + BLA_RETRY;
+    }
+    vec2 sr, si, ar = cr, ai = ci;
+    vec4 h, lo;
+    if (k >= 0) {
+      int e = 2 * (uBlaOff[k] + ((m - 1) >> k));
+      h = texelFetch(uBlaC, blaAt(e), 0);
+      lo = texelFetch(uBlaC, blaAt(e + 1), 0);
+      sr = vec2(h.x, lo.x); si = vec2(h.y, lo.y);    // A
+      l = 1 << k;
+    } else {
+      pfactorD(Z.xz, Z.yw, wr, wi, sr, si);         // one plain step
+    }
+    vec2 tr, ti;
+    cdMul(wr, wi, sr, si, tr, ti);                  // w F (shared by both paths)
+    if (k >= 0) cdMul(vec2(h.z, lo.z), vec2(h.w, lo.w), cr, ci, ar, ai);   // B wc
+    wr = dsAdd(tr, ar);
+    wi = dsAdd(ti, ai);
+    skipped = true;
+#endif
+    if (!skipped) pstepD(Z.xz, Z.yw, wr, wi, cr, ci);
+    m += l;
+    it += l;
     Z = refZ4(m);
     vec2 dr = uScale * wr, di = uScale * wi;
     vec2 zr = dsAdd(Z.xz, dr), zi = dsAdd(Z.yw, di);
     float mag = zr.x * zr.x + zi.x * zi.x;
-    if (mag > ESC2) { outValue = encode(n, mag); return; }
+    if (mag > ESC2) { outValue = encode(it - 1, mag); return; }
     if (max(abs(zr.x), abs(zi.x)) < max(abs(dr.x), abs(di.x)) || m >= uRefLen - 1) {
       wr = uInvScale * zr;
       wi = uInvScale * zi;
       m = 0;
       Z = vec4(0.0);
+#if BLA
+      if (uBlaLevels > 1) blaNext = 0;
+#endif
     }
   }
   outValue = 0u;
@@ -723,8 +842,13 @@ class FractalRenderer {
     this.improveStreak = 0;  // consecutive "better reference" requests (safety cap)
     this.improveBlocked = false; // the last improvement didn't give a longer orbit: stop here
     this.interior = true;        // interior detection in the compute shaders (false: off, for A/B tests)
+    this.blaOn = true;           // BLA in the perturbation shaders (false: off, for A/B tests)
+    this.bla = null;             // table for this.ref (see _buildBla)
+    this.refOrbit = null;        // the reference orbit as uploaded (hi/lo float32 pairs)
+    this.blaRTex = this._floatTex(gl.RG32F, 1, 1, gl.RG, new Float32Array(2));
+    this.blaCTex = this._floatTex(gl.RGBA32F, 1, 1, gl.RGBA, new Float32Array(4));
     this.onChange = null;    // called when a reference arrives (the app requests a frame)
-    this.orbitWorker = new Worker('orbit-worker.js?v=57'); // bump ?v= together with index.html
+    this.orbitWorker = new Worker('orbit-worker.js?v=58'); // bump ?v= together with index.html
     this.orbitWorker.onmessage = e => this._onRef(e.data);
     this.orbitWorker.onerror = e => { console.error('orbit worker:', e.message); this.refPending = null; };
     this.pick = null;        // {tex, fbo, w, h} small R32UI copy for the colour range
@@ -779,11 +903,11 @@ class FractalRenderer {
     return { p, u };
   }
 
-  _computeProgram(formula, mode) {
+  _computeProgram(formula, mode, bla = false) {
     const id = FORMULA_IDS[formula] ?? 0;
     const eps = this.interior ? INTERIOR_EPS : 0;
-    const key = id + ':' + mode + ':' + eps;
-    if (!this.programs.has(key)) this.programs.set(key, this._program(VERT_SRC, computeSource(id, mode, eps)));
+    const key = id + ':' + mode + ':' + eps + ':' + (bla ? 1 : 0);
+    if (!this.programs.has(key)) this.programs.set(key, this._program(VERT_SRC, computeSource(id, mode, eps, bla)));
     return this.programs.get(key);
   }
 
@@ -880,11 +1004,16 @@ class FractalRenderer {
    */
   warmUp(formula) {
     const modes = PERTURB_FORMULAS.has(formula) ? [MODE_PERTURB, MODE_PERTURB_DF] : [MODE_DF64];
+    const todo = [];                       // one program per idle moment (plain, then with BLA)
+    for (const m of modes) {
+      todo.push([m, false]);
+      if (this._blaFor(formula, m)) todo.push([m, true]);
+    }
     const idle = window.requestIdleCallback || (cb => setTimeout(cb, 200));
     const next = () => {
-      const m = modes.shift();
-      if (m === undefined) return;
-      this._computeProgram(formula, m);
+      const t = todo.shift();
+      if (!t) return;
+      this._computeProgram(formula, t[0], t[1]);
       idle(next);
     };
     idle(next);
@@ -936,7 +1065,14 @@ class FractalRenderer {
   _runCompute(j, fbo, y0, n) {
     const gl = this.gl;
     const perturb = j.mode === MODE_PERTURB || j.mode === MODE_PERTURB_DF;
-    const prog = this._computeProgram(j.formula, j.mode);
+    // BLA table and whether it pays here; if not, the plain program runs (exactly as before BLA).
+    let bla = null, blaLevels = 0;
+    if (perturb && this._blaFor(j.formula, j.mode)) {
+      const dcMax = Math.hypot(fxNum(j.cx - this.ref.cx), fxNum(j.cy - this.ref.cy)) + 0.5 * j.step * Math.hypot(j.tw, j.th);
+      bla = this._ensureBla(dcMax);
+      blaLevels = this._blaWorth(bla, j);
+    }
+    const prog = this._computeProgram(j.formula, j.mode, blaLevels > 0);
 
     gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
     gl.viewport(0, 0, j.tw, j.th);
@@ -963,6 +1099,19 @@ class FractalRenderer {
       if (prog.u.uRefOffsetLo) gl.uniform2f(prog.u.uRefOffsetLo, ox - oxh, oy - oyh);
       if (prog.u.uStepLo) gl.uniform2f(prog.u.uStepLo, st - sth, 0);
       if (prog.u.uScale) { gl.uniform1f(prog.u.uScale, S); gl.uniform1f(prog.u.uInvScale, 1 / S); }
+      if (blaLevels > 0) {
+        const T = bla;
+        gl.activeTexture(gl.TEXTURE4);
+        gl.bindTexture(gl.TEXTURE_2D, this.blaRTex);
+        gl.uniform1i(prog.u.uBlaR, 4);
+        gl.activeTexture(gl.TEXTURE5);
+        gl.bindTexture(gl.TEXTURE_2D, this.blaCTex);
+        gl.uniform1i(prog.u.uBlaC, 5);
+        gl.uniform1i(prog.u.uBlaLevels, blaLevels);
+        gl.uniform1iv(prog.u['uBlaOff[0]'], T.off);
+        gl.uniform1iv(prog.u['uBlaCount[0]'], T.count);
+        gl.uniform1f(prog.u.uBlaScale, (j.mode === MODE_PERTURB_DF ? S : 1) * 2 ** -T.E);
+      }
       if (prog.u.uOne) gl.uniform1f(prog.u.uOne, 1.0);
     } else {
       const cx = fxNum(j.cx), cy = fxNum(j.cy);
@@ -974,6 +1123,145 @@ class FractalRenderer {
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     gl.disable(gl.SCISSOR_TEST);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  }
+
+  // ── BLA tables ───────────────────────────────────────────────────────────
+
+  _floatTex(internal, w, h, format, data) {
+    const gl = this.gl;
+    gl.activeTexture(gl.TEXTURE7);   // scratch unit: never disturb the bindings of a running pass
+    const tex = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+    gl.texImage2D(gl.TEXTURE_2D, 0, internal, w, h, 0, format, gl.FLOAT, data);
+    return tex;
+  }
+
+  /**
+   * Levels the shader may search (0 = don't search). Searching costs about a fast step each time,
+   * so BLA only pays when its jumps are long next to the iteration count: on by the table's
+   * stats when at least half the entries of a level with 2^k >= maxIter / 8 cover the whole view.
+   * (Measured 2026-12-23: jumps of 2..256 steps made mid-depth views 0-33 % slower; with this rule
+   * BLA is off there and on from ~1e15 (fast) / ~1e19 (precise), where it was 1.1-2.5x faster.)
+   */
+  _blaWorth(T, j) {
+    if (!T) return 0;
+    const precise = j.mode === MODE_PERTURB_DF;
+    const use = precise ? T.use2 : T.use1;
+    let k = -1;
+    use.forEach((v, i) => { if (v >= 0.5) k = i; });
+    if (k < 1 || 8 * 2 ** k < j.maxIter) return 0;
+    return precise ? T.levels2 : T.levels1;
+  }
+
+  /** Whether the compute program for this formula and mode uses BLA. */
+  _blaFor(formula, mode) {
+    return this.blaOn && !!BLA_FORMULAS[formula] && (mode === MODE_PERTURB || mode === MODE_PERTURB_DF);
+  }
+
+  /** The BLA table of the current reference, valid for |dc| <= dcMax (rebuilt if needed). */
+  _ensureBla(dcMax) {
+    const r = this.ref;
+    if (!r || !this.refOrbit || !BLA_FORMULAS[r.formula]) return null;
+    const T = this.bla;
+    // Reuse while it covers the view; rebuild when it was made for a view 8x wider (its radii
+    // are then needlessly small: zooming in keeps the reference but not the table).
+    if (T && T.ref === r && T.dcMax >= dcMax && T.dcMax <= 8 * dcMax) return T.ok ? T : null;
+    this.bla = this._buildBla(r, this.refOrbit, dcMax * 1.25);
+    return this.bla.ok ? this.bla : null;
+  }
+
+  /**
+   * Build the BLA table from the reference orbit (in doubles), and upload it.
+   * Level 0, step m -> m+1 (m = 1 .. len-3, so a step never ends past len-2, where pixels
+   * rebase): dz' = d Z^(d-1) dz + dc + (terms in dz^2 and up), so A = d Z_m^(d-1), B = 1, and the
+   * dropped terms stay below eps |A dz| while |dz| < eps |Z_m| / (d-1).
+   * Level k merges pairs of level k-1 (x first, then y): A = Ay Ax, B = Ay Bx + By,
+   * R = min(Rx, (Ry - |Bx| dcMax) / |Ax|), so the delta after x is still inside y's radius.
+   * R is stored divided by sqrt(2) (the shader compares max-norms) and by 2^E ~ dcMax (so tiny
+   * radii stay in float32 range); A and B as float32 hi/lo pairs (~48 bits, for precise mode).
+   */
+  _buildBla(ref, O, dcMax) {
+    const t0 = performance.now();
+    const d = BLA_FORMULAS[ref.formula], len = ref.len;
+    const out = { ref, dcMax, ok: false };
+    const n0 = len - 3;
+    if (n0 < 2) return out;
+    const lv = [];
+    let levels1 = 1, levels2 = 1;          // levels with any usable entry, fast / precise
+    {
+      const Ar = new Float64Array(n0), Ai = new Float64Array(n0), Br = new Float64Array(n0), Bi = new Float64Array(n0);
+      const R1 = new Float64Array(n0), R2 = new Float64Array(n0);
+      for (let j = 0; j < n0; j++) {
+        const k = 4 * (j + 1);
+        const zr = O[k] + O[k + 2], zi = O[k + 1] + O[k + 3];
+        let pr = 1, pi = 0;
+        for (let e = 1; e < d; e++) { const t = pr * zr - pi * zi; pi = pr * zi + pi * zr; pr = t; }
+        Ar[j] = d * pr; Ai[j] = d * pi; Br[j] = 1; Bi[j] = 0;
+        const az = Math.hypot(zr, zi) / (d - 1);
+        R1[j] = BLA_EPS_FAST * az; R2[j] = BLA_EPS_PRECISE * az;
+      }
+      lv.push({ n: n0, Ar, Ai, Br, Bi, R1, R2 });
+    }
+    while (lv.length < BLA_MAX_LEVELS) {
+      const x = lv[lv.length - 1], n = x.n >> 1;
+      if (n < 1) break;
+      const Ar = new Float64Array(n), Ai = new Float64Array(n), Br = new Float64Array(n), Bi = new Float64Array(n);
+      const R1 = new Float64Array(n), R2 = new Float64Array(n);
+      let any = false, any1 = false, any2 = false;
+      for (let j = 0; j < n; j++) {
+        const a = 2 * j, b = a + 1;
+        const axr = x.Ar[a], axi = x.Ai[a], bxr = x.Br[a], bxi = x.Bi[a];
+        const ayr = x.Ar[b], ayi = x.Ai[b];
+        const nAr = ayr * axr - ayi * axi, nAi = ayr * axi + ayi * axr;
+        const nBr = ayr * bxr - ayi * bxi + x.Br[b], nBi = ayr * bxi + ayi * bxr + x.Bi[b];
+        const aA = Math.hypot(axr, axi), aB = Math.hypot(bxr, bxi);
+        let r1 = Math.min(x.R1[a], (x.R1[b] - aB * dcMax) / aA);
+        let r2 = Math.min(x.R2[a], (x.R2[b] - aB * dcMax) / aA);
+        const fin = Math.abs(nAr) + Math.abs(nAi) + Math.abs(nBr) + Math.abs(nBi) < 1e30;
+        if (!(r1 > 0) || !fin) r1 = 0;
+        if (!(r2 > 0) || !fin) r2 = 0;
+        if (fin) { Ar[j] = nAr; Ai[j] = nAi; Br[j] = nBr; Bi[j] = nBi; }
+        R1[j] = r1; R2[j] = r2;
+        if (r1 > 0) any1 = true;
+        if (r2 > 0) any2 = true;
+      }
+      any = any1 || any2;
+      if (!any) break;
+      lv.push({ n, Ar, Ai, Br, Bi, R1, R2 });
+      if (any1) levels1 = lv.length;
+      if (any2) levels2 = lv.length;
+    }
+    // Pack every level into the two textures.
+    const off = new Int32Array(BLA_MAX_LEVELS), count = new Int32Array(BLA_MAX_LEVELS);
+    let N = 0;
+    lv.forEach((L, k) => { off[k] = N; count[k] = L.n; N += L.n; });
+    const W = ORBIT_TEX_W, gl = this.gl;
+    const rowsR = Math.ceil(N / W), rowsC = Math.ceil(2 * N / W);
+    if (rowsC > gl.getParameter(gl.MAX_TEXTURE_SIZE)) return out;
+    const E = Math.round(Math.log2(dcMax));
+    const rs = 2 ** -E / Math.SQRT2;
+    const Rd = new Float32Array(W * rowsR * 2), Cd = new Float32Array(W * rowsC * 4);
+    lv.forEach((L, k) => {
+      for (let j = 0; j < L.n; j++) {
+        const e = off[k] + j;
+        Rd[2 * e] = L.R1[j] * rs; Rd[2 * e + 1] = L.R2[j] * rs;
+        const q = 8 * e, v = [L.Ar[j], L.Ai[j], L.Br[j], L.Bi[j]];
+        for (let c = 0; c < 4; c++) { const hi = Math.fround(v[c]); Cd[q + c] = hi; Cd[q + 4 + c] = v[c] - hi; }
+      }
+    });
+    gl.activeTexture(gl.TEXTURE7);   // scratch unit: this runs in the middle of _runCompute
+    gl.bindTexture(gl.TEXTURE_2D, this.blaRTex);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RG32F, W, rowsR, 0, gl.RG, gl.FLOAT, Rd);
+    gl.bindTexture(gl.TEXTURE_2D, this.blaCTex);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, W, rowsC, 0, gl.RGBA, gl.FLOAT, Cd);
+    // Share of entries per level whose radius exceeds dcMax (a delta of the size of the view):
+    // a rough measure of how often a jump of 2^k steps will be usable.
+    const use = R => lv.map(L => { let c = 0; for (let j = 0; j < L.n; j++) if (L[R][j] >= dcMax) c++; return c / L.n; });
+    Object.assign(out, { ok: true, levels: lv.length, levels1, levels2, off, count, E, entries: N,
+      use1: use('R1'), use2: use('R2'), ms: performance.now() - t0 });
+    return out;
   }
 
   _map(t, view) {
@@ -1031,12 +1319,15 @@ class FractalRenderer {
     const rows = Math.ceil(d.len / ORBIT_TEX_W);
     const data = new Float32Array(ORBIT_TEX_W * rows * 4);
     data.set(d.orbit);
+    gl.activeTexture(gl.TEXTURE7);
     gl.bindTexture(gl.TEXTURE_2D, this.orbitTex);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, ORBIT_TEX_W, rows, 0, gl.RGBA, gl.FLOAT, data);
     this.ref = {
       cx: req.cx, cy: req.cy, formula: req.formula, bits: req.bits, maxIter: req.maxIter,
       len: d.len, escaped: d.escaped, improved: req.improved, ms: d.ms,
     };
+    this.refOrbit = d.orbit;
+    this.bla = null;
     if (req.improved && this.front) this.front.key = ''; // re-render the frame with the better reference
     if (this.onChange) this.onChange();
   }

@@ -13,7 +13,7 @@ Read this before starting any task. Log every change here (see the rules in [CLA
 
 ## Next up
 
-- **Renderer speed (plan agreed 2026-12-22):** branches `precision-threshold` (test only: keep precise mode) and `interior-detection` (small gain, shallow views) are done and not merged. Next: BLA for the perturbation formulas (the real deep-zoom speed-up), checked with `dev/precision-test.js`; then small polish (asynchronous end-of-frame readbacks, `MODE_COST` from measurements: fast ≈ precise / 5, df64 ≈ precise on this GPU).
+- **Renderer speed (plan agreed 2026-12-22):** branches `precision-threshold` (test only: keep precise mode), `interior-detection` (small gain, shallow views) and `bla` (deep frames 1.7–3.4× faster) are done, stacked in that order, not merged or pushed. Owner to try `bla` and decide on merging into `main`. Then small polish (asynchronous end-of-frame readbacks, `MODE_COST` from measurements: fast ≈ precise / 5, df64 ≈ precise on this GPU; work budgets don't know about BLA yet, they adapt by frame time).
 
 - **Owner, Google Cloud console (project `chatapp-6853b`) → APIs & Services → Credentials → the OAuth 2.0 "Web client (auto created by Google Service)" → Authorized redirect URIs: add `https://mandelbrot-set-viewer.vercel.app/__/auth/handler`.** Sign-in on the published site needs it (see 2026-12-21, sign-in fix). Then try signing in there.
 - Owner: try the new interface on the published site and on a phone (Music should be hidden there, since the mp3 isn't published).
@@ -29,6 +29,15 @@ Read this before starting any task. Log every change here (see the rules in [CLA
 ## Change log
 
 Newest first. Format: date – what and why – files – open points.
+
+### 2026-12-23 – BLA: deep frames 1.7–3.4× faster (branch `bla`, from `interior-detection`)
+- Owner approved step 3 of the renderer plan: bilinear approximation (BLA) for the perturbation shaders.
+- **How it works:** while a pixel's delta dz is tiny next to the reference Z, 2^k perturbation steps are linear: dz → A dz + B dc. `_buildBla` builds a table from the reference orbit in doubles (level 1, 2, 4, … steps; validity radius R per entry), uploads R (fast/precise ε) and A, B (hi/lo float32 pairs) as textures. The fast and precise shaders look for the longest valid jump at each step (`blaFind`), searching only levels that can be valid, and wait 16 iterations after a failed search (reset on rebase). Mandelbrot, Power 3, Power 4; not Tricorn (conjugate). Details in CLAUDE.md "BLA".
+- **Problems found and fixed on the way:** (1) building the table during a render bound its textures on the orbit's texture unit, so the first rows of that render read garbage (4 % of Wormhole wrongly black): uploads now use a scratch unit (7). (2) One-step "jumps" and failed searches cost more than they save: level 0 is never used, searches back off. (3) At mid depths (1e8–1e15) jumps are short and BLA was 10–40 % slower: `_blaWorth` turns it off unless a level with 2^k ≥ maxIter/8 covers the view for half its entries, and then the plain program (same as before) runs. (4) Zooming in kept a table made for the wider view (needlessly small radii): rebuilt when 8× too wide. (5) Precise ε: 2^-40 left 0.1 % of pixels different at 1e31, 2^-44 0.03 % (2^-48 no better, slower): 2^-44.
+- **Accuracy** (`abTest` in `dev/precision-test.js`, BLA off vs on): views below ~1e15 pixel-identical (BLA off there); Wormhole/KingBrot/Circles/float64 truth unchanged; precise mode at 1e23–1e31 ≤ 0.03 % pixels different; fast mode is *closer* to precise with BLA (fewer float32 steps: 5.8 vs 7.2 % different at 1e31). Power 3/4 with BLA forced on: pixel-identical.
+- **Speed** (owner's laptop, AMD Lucienne iGPU): full still frame 938×955 in the app: FurthestWormhole 1e23 1.07 → 0.62 s, 1e31 1.6 → 0.63 s, a second deep spot 1e28 0.86 → 0.25 s. GPU-timed 384² tiles: precise 1.1× (1e19), 1.5× (1e23), 2.1× (1e31), 3.2× (1e28 near a minibrot); fast 1.5× (1e15) to 3× (1e31), 13× near the minibrot. Fly-to home → 1e31: same 58–59 fps, sharp after landing in ~0.9 s instead of ~1.8 s. Table build 2–10 ms.
+- Not checked: phones / other GPUs (uses dynamic uniform-array indexing and RG32F/RGBA32F textures, both core WebGL2); very long orbits (Detail ×8 at 1e30, ~40k iterations: table ~80k entries, should be fine); Power 3/4 at real deep minibrots (no deep built-in spots; tested only for equality).
+- Files: `renderer.js`, `index.html` (cache version 58), `dev/precision-test.js` (`ptRenderTimed`, `abTest`), `CLAUDE.md`, `progress.md`.
 
 ### 2026-12-23 – Interior detection (branch `interior-detection`, from `precision-threshold`)
 - Owner approved step 2 of the plan that followed the outside audit: stop early on pixels inside the set, which otherwise iterate up to maxIter.

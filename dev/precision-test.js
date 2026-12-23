@@ -95,3 +95,71 @@ async function precisionTest(spots, T = 384) {
   console.log(lines.join('\n'));
   return lines;
 }
+
+// ── A/B test of a renderer setting (added 2026-12-23 for interior detection and BLA) ──
+//   await abTest(on => { renderer.blaOn = on; }, spots, { T: 512, reps: 2, modes: [3, 2] })
+// Renders each spot with the setting off and on (GPU time from EXT_disjoint_timer_query_webgl2,
+// best of `reps`), and reports the speed-up, pixels that turned inside / outside, pixels whose
+// count moved by > 1 iteration, and (Mandelbrot up to 5e9) the error of both against float64.
+// Note: the timer gives odd numbers for very short renders (< ~5 ms); use bigger T for those.
+async function ptRenderTimed(mode, T, chunk = 32) {
+  const r = renderer, gl = r.gl, tq = gl.getExtension('EXT_disjoint_timer_query_webgl2');
+  const step = 4 / (view.zoom * r.W);
+  r.posterTarget(T);
+  const j = { ...r.posterJob({ cx: view.cx, cy: view.cy, zoom: view.zoom, step, T, maxIter: getIterations(), formula: currentFormula }), mode };
+  await r.ensureReference(j);
+  const qs = [];
+  for (let y = 0; y < T; y += chunk) {
+    const q = tq && gl.createQuery();
+    if (q) gl.beginQuery(tq.TIME_ELAPSED_EXT, q);
+    r.posterRows(j, y, Math.min(chunk, T - y));
+    if (q) { gl.endQuery(tq.TIME_ELAPSED_EXT); qs.push(q); }
+    await new Promise(res => setTimeout(res, 0));
+  }
+  let ns = 0;
+  for (const q of qs) {
+    while (!gl.getQueryParameter(q, gl.QUERY_RESULT_AVAILABLE)) await new Promise(res => setTimeout(res, 5));
+    ns += gl.getQueryParameter(q, gl.QUERY_RESULT);
+    gl.deleteQuery(q);
+  }
+  const buf = new Uint32Array(T * T * 4);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, r.poster.slot.fbo);
+  gl.readPixels(0, 0, T, T, gl.RGBA_INTEGER, gl.UNSIGNED_INT, buf);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  const raw = new Uint32Array(T * T);
+  for (let i = 0; i < T * T; i++) raw[i] = buf[i * 4];
+  return { raw, ms: tq ? ns / 1e6 : NaN };
+}
+
+async function abTest(set, spots, { T = 512, reps = 2, modes = [3, 2] } = {}) {
+  const lines = [];
+  for (const s of spots) {
+    await ptGoView(s.x, s.y, s.zoom, s.formula || 'mandelbrot');
+    posterBusy = true;
+    try {
+      const C = (s.formula || 'mandelbrot') === 'mandelbrot' && s.zoom <= 5e9 ? ptTruth(T) : null;
+      for (const mode of modes) {
+        const best = {}, raw = {};
+        for (let k = 0; k < reps; k++) for (const on of [false, true]) {
+          set(on);
+          const o = await ptRenderTimed(mode, T, mode === 3 ? 32 : 128);
+          best[on] = Math.min(best[on] ?? Infinity, o.ms); raw[on] = o.raw;
+        }
+        const A = raw[false], B = raw[true];
+        let toIn = 0, toOut = 0, moved = 0, inside = 0;
+        for (let i = 0; i < A.length; i++) {
+          if (!A[i]) inside++;
+          if (A[i] && !B[i]) toIn++; else if (!A[i] && B[i]) toOut++;
+          else if (A[i] && Math.abs(A[i] - B[i]) > 256) moved++;
+        }
+        const p = k => (k / A.length * 100).toFixed(2);
+        lines.push(`${(s.name || '').padEnd(16)} ${s.zoom.toExponential(1)} m${mode} it${Math.round(getIterations())} in${p(inside)}%` +
+          ` | ${best[false].toFixed(0)} -> ${best[true].toFixed(0)} ms x${(best[false] / best[true]).toFixed(2)}` +
+          ` | toInside ${p(toIn)} toOutside ${p(toOut)} moved>1 ${p(moved)}` +
+          (C ? ` | truth off ${ptError(C, A)} on ${ptError(C, B)}` : ''));
+      }
+    } finally { set(true); posterBusy = false; requestFrame(); }
+  }
+  console.log(lines.join('\n'));
+  return lines;
+}

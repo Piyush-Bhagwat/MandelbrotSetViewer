@@ -7,14 +7,14 @@ Read this before starting any task. Log every change here (see the rules in [CLA
 - GPU rendering with WebGL2, smooth colouring, 11 formulas, 8 palettes (Space with stars is the default), gallery of presets.
 - Spots: Google sign-in with Firebase; saved spots go to Firestore when signed in (localStorage when not), can be published to the Explore list; local spots are moved to the account on sign-in. Gallery window with pictures (Cloudinary), Detail and colours saved with spots, links to spots. All 2026-12-20 work is committed and pushed to `main`.
 - Mood features (2026-12-20, committed and pushed to `main`): Living colours, Aurora and Psychedelic palettes, Dream style, Infinite journey, Hypnotic mode.
-- **Renderer speed-ups (2026-12-22/23), merged into `main`, not pushed:** BLA (deep frames 1.7–3.4× faster), interior detection, the precision test script.
+- **Renderer speed-ups (2026-12-22/23), merged into `main` and pushed 2026-12-23:** BLA (deep frames 1.7–3.4× faster), interior detection, the precision test script.
 - **New interface (2026-12-20/21), merged from `ui-redesign` into `main` and pushed (2026-12-21)**: owner's mockup (violet glass, left rail whose sections open the panel beside it, location card, autopilot dock, overview map).
 - Phases 0, 1, 2 and the main part of 4 are on `main` and pushed, including the 2026-12-19 work (name fade, 4 formulas, Save image, Auto explore; commit 6a4e264).
 - Owner decisions (2026-12-18): deep zoom target is ~1e30; Phase 3 (deeper) not needed for now; keep the axes and zoom definition; Animation slider stays logarithmic.
 
 ## Next up
 
-- **Renderer speed (plan agreed 2026-12-22):** branches `precision-threshold` (test only: keep precise mode), `interior-detection` (small gain, shallow views) and `bla` (deep frames 1.7–3.4× faster) are done and merged into `main` (fast-forward, 2026-12-23), **not pushed yet** (the published site still runs the old renderer until it is). Then small polish (asynchronous end-of-frame readbacks, `MODE_COST` from measurements: fast ≈ precise / 5, df64 ≈ precise on this GPU; work budgets don't know about BLA yet, they adapt by frame time).
+- **Renderer speed (plan agreed 2026-12-22):** branches `precision-threshold` (test only: keep precise mode), `interior-detection` (small gain, shallow views) and `bla` (deep frames 1.7–3.4× faster) are done, merged into `main` (fast-forward) and pushed 2026-12-23; Vercel publishes it. Then small polish (asynchronous end-of-frame readbacks, `MODE_COST` from measurements: fast ≈ precise / 5, df64 ≈ precise on this GPU; work budgets don't know about BLA yet, they adapt by frame time).
 
 - **Owner, Google Cloud console (project `chatapp-6853b`) → APIs & Services → Credentials → the OAuth 2.0 "Web client (auto created by Google Service)" → Authorized redirect URIs: add `https://mandelbrot-set-viewer.vercel.app/__/auth/handler`.** Sign-in on the published site needs it (see 2026-12-21, sign-in fix). Then try signing in there.
 - Owner: try the new interface on the published site and on a phone (Music should be hidden there, since the mp3 isn't published).

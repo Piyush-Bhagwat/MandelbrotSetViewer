@@ -13,6 +13,8 @@ Read this before starting any task. Log every change here (see the rules in [CLA
 
 ## Next up
 
+- **Renderer speed (plan agreed 2026-12-22):** branches `precision-threshold` (test only: keep precise mode) and `interior-detection` (small gain, shallow views) are done and not merged. Next: BLA for the perturbation formulas (the real deep-zoom speed-up), checked with `dev/precision-test.js`; then small polish (asynchronous end-of-frame readbacks, `MODE_COST` from measurements: fast ≈ precise / 5, df64 ≈ precise on this GPU).
+
 - **Owner, Google Cloud console (project `chatapp-6853b`) → APIs & Services → Credentials → the OAuth 2.0 "Web client (auto created by Google Service)" → Authorized redirect URIs: add `https://mandelbrot-set-viewer.vercel.app/__/auth/handler`.** Sign-in on the published site needs it (see 2026-12-21, sign-in fix). Then try signing in there.
 - Owner: try the new interface on the published site and on a phone (Music should be hidden there, since the mp3 isn't published).
 - **Owner, Firebase console (project `chatapp-6853b`, or a new one: then replace `firebase-config.js` and `.firebaserc`):** Authentication → Sign-in method → enable Google; Authentication → Settings → Authorized domains: add the site's domain (localhost is there by default); Firestore → Rules: paste `firestore.rules`; Firestore → Indexes: create the two in `firestore.indexes.json` (or click the link the console prints when Explore first loads). Or `firebase deploy --only firestore` with the CLI.
@@ -27,6 +29,16 @@ Read this before starting any task. Log every change here (see the rules in [CLA
 ## Change log
 
 Newest first. Format: date – what and why – files – open points.
+
+### 2026-12-23 – Interior detection (branch `interior-detection`, from `precision-threshold`)
+- Owner approved step 2 of the plan that followed the outside audit: stop early on pixels inside the set, which otherwise iterate up to maxIter.
+- **Added** (compute shaders in `renderer.js`): (1) Mandelbrot main cardioid and period-2 bulb tested directly, before the loop, in every mode (`inMainBulbs`; a 1e-5 margin keeps float32 rounding from ever calling an outside point inside). (2) In the float32 mode only, for the holomorphic formulas (Mandelbrot, Tricorn, Power 3/4/5): the squared derivative |dz_n/dz_1|² as a running product of |f'(z)|² (needs only |z|², one multiply per iteration); below `INTERIOR_EPS` (1e-8) the pixel is inside. `renderer.interior = false` turns both off (A/B tests; part of the program cache key).
+- **Accuracy:** no pixel changed in any test: 67 GPU renders over 34 built-in spots (Mandelbrot, Power 3/4/5, both perturbation modes) compared with the check off, the float32 overviews of 5 formulas, and the float64 CPU truth (`dev/precision-test.js`) on 30 views. With a threshold of 1e-3 the derivative test **did** turn outside pixels black (Iris, Circles, Needle Coast, Inside), so it must stay small; 1e-6 was clean everywhere, 1e-8 keeps a margin.
+- **Speed (honest result: small):** GPU-timed (EXT_disjoint_timer_query_webgl2), whole-set views 2.7× (Power 4) to 3–9× (Power 5) faster in the compute pass. In zoomed views the derivative test did not help (black pixels there sit at the edge of a component, where the orbit's multiplier is ~1 and the derivative falls too slowly) and cost the fast perturbation mode up to ~10 %, so it is not used in the deep modes. In the app, shallow frames already take one or two screen refreshes (16–32 ms) either way, so browsing feels the same; a 4K Save image of a shallow view with Detail ×8 went 0.56 s → 0.29 s, other 4K cases 1.0–1.3×.
+- So this does not make deep zooms faster; that needs BLA (next step). It is safe, slightly faster on shallow work, less GPU load on black areas.
+- Note for testing: the GPU timer query gives odd results for very short renders (0.3 ms for the home view); use renders of ≥ 10 ms.
+- Checked in the built-in browser: no console errors, home view looks as before, deep accuracy unchanged (Elephant, Wormhole vs float64 truth). Not checked: phones (the shaders only add standard GLSL), other GPUs.
+- Files: `renderer.js` (`computeSource(formulaId, mode, interiorEps)`, `inMainBulbs`, `DERIV2`, `INTERIOR_EPS`, `renderer.interior`), `index.html` (cache version 57), `CLAUDE.md`, `progress.md`.
 
 ### 2026-12-22 – Precision-mode test: still frames keep the precise mode (branch `precision-threshold`)
 - Owner had an outside AI audit the renderer. Its suggestion 4.1: still frames switch to the costly precise perturbation mode (cost 14) at ~100× zoom; maybe the fast mode (cost 2) would do at shallow depths. Owner asked to test it on a separate branch.

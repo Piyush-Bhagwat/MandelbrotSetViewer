@@ -35,6 +35,7 @@ const FORMULA_IDS = {
 const FORMULA_DEGREE = [2, 2, 2, 3, 2, 2, 2, 4, 5, 2, 2];
 const ESCAPE_RADIUS = 256.0;
 const DF64_STEP = 2e-5;
+let INTERIOR_EPS = 1e-8;                      // interior detection: |dz_n/dz_1|^2 below this = inside
 const MODE_F32 = 0, MODE_DF64 = 1, MODE_PERTURB = 2, MODE_PERTURB_DF = 3;
 const MODE_COST = [1, 10, 2, 14];             // rough cost of one iteration, relative to float32
 const PERTURB_FORMULAS = new Set(['mandelbrot', 'tricorn', 'power3', 'power4']);
@@ -92,12 +93,13 @@ void main() {
   gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);
 }`;
 
-function computeSource(formulaId, mode) {
+function computeSource(formulaId, mode, interiorEps = INTERIOR_EPS) {
   return `#version 300 es
 precision highp float;
 precision highp int;
 #define FORMULA ${formulaId}
 #define MODE ${mode}
+#define INTERIOR ${interiorEps > 0 ? 1 : 0}
 
 uniform vec2 uCenterHi;   // view centre, high float32 part
 uniform vec2 uCenterLo;   // view centre, low part (centre = hi + lo)
@@ -117,17 +119,61 @@ uint encode(int n, float mag2) {
   return uint(max(v, 0.0) * 256.0) + 1u;
 }
 
+// ---------- interior detection: stop early on pixels inside the set ----------
+// Float32 mode only (shallow views), holomorphic formulas: der = |dz_n / dz_1|^2 is the
+// product of |f'(z_k)|^2 along the orbit. It only shrinks for good when the orbit is pulled
+// into an attracting cycle, i.e. the point is inside; once it is below INTERIOR_EPS the pixel
+// is black and the loop stops. (Exterior orbits make it grow; overflow to inf or NaN never
+// triggers.) |f'(z)|^2 for z^d is d^2 |z|^(2(d-1)), so it needs only |z|^2.
+// Measured 2026-12-23 (progress.md): 2.7-9x faster on whole-set views, no pixel changed;
+// in zoomed views the black pixels sit at the boundary, where |multiplier| ~ 1 and der falls
+// too slowly to help, so the deep modes don't use it (it cost them up to 10 %). 1e-3 gave
+// wrong black pixels; 1e-6 none in 67 tests; 1e-8 keeps a margin.
+#if INTERIOR && MODE == 0 && (FORMULA == 0 || FORMULA == 2)
+#define DERIV2(m) (4.0 * (m))
+#elif INTERIOR && MODE == 0 && FORMULA == 3
+#define DERIV2(m) (9.0 * (m) * (m))
+#elif INTERIOR && MODE == 0 && FORMULA == 7
+#define DERIV2(m) (16.0 * (m) * (m) * (m))
+#elif INTERIOR && MODE == 0 && FORMULA == 8
+#define DERIV2(m) (25.0 * (m) * (m) * (m) * (m))
+#endif
+const float INTERIOR_EPS = ${(interiorEps || 1).toExponential()};
+
+// Mandelbrot only, all modes (one test per pixel): the main cardioid and the period-2 bulb.
+// The 1e-5 margin is far above float32 rounding of c, so an outside point is never called
+// inside (pixels within the margin just iterate as before).
+bool inMainBulbs(vec2 c) {
+#if INTERIOR && FORMULA == 0
+  float x = c.x - 0.25, y2 = c.y * c.y;
+  float q = x * x + y2;
+  if (q * (q + x) < 0.25 * y2 - 1e-5) return true;
+  vec2 d = c + vec2(1.0, 0.0);
+  return dot(d, d) < 0.0625 - 1e-5;
+#else
+  return false;
+#endif
+}
+
 #if MODE == 0
 // ---------- float32 ----------
 ${FSTEP_F32}
 void main() {
   vec2 off = (gl_FragCoord.xy - uHalfSize) * uStep;
   vec2 c = (uCenterHi + off) + uCenterLo;
+  if (inMainBulbs(c)) { outValue = 0u; return; }
   vec2 z = c;
+#ifdef DERIV2
+  float der = 1.0;
+#endif
   for (int n = 0; n < uMaxIter; n++) {
     z = fstep(z, c);
     float m = dot(z, z);
     if (m > ESC2) { outValue = encode(n, m); return; }
+#ifdef DERIV2
+    der *= DERIV2(m);
+    if (der < INTERIOR_EPS) { outValue = 0u; return; }
+#endif
   }
   outValue = 0u;
 }
@@ -215,6 +261,7 @@ void main() {
   vec2 off = (gl_FragCoord.xy - uHalfSize) * uStep;
   vec2 ca = dsAdd(vec2(uCenterHi.x, uCenterLo.x), vec2(off.x, 0.0));
   vec2 cb = dsAdd(vec2(uCenterHi.y, uCenterLo.y), vec2(off.y, 0.0));
+  if (inMainBulbs(vec2(ca.x, cb.x))) { outValue = 0u; return; }
   vec2 a = ca, b = cb;
   for (int n = 0; n < uMaxIter; n++) {
     dstep(a, b, ca, cb);
@@ -262,6 +309,7 @@ void main() {
   // Same start as the other modes: z_1 = c, i.e. reference index 1 (Z_1 = C) and dz = dc.
   int m = 1;
   vec2 Zm = refZ(1);
+  if (inMainBulbs(Zm + dc)) { outValue = 0u; return; }   // Z_1 = C, so c = Z_1 + dc
   vec2 dz = dc;
   for (int n = 0; n < uMaxIter; n++) {
     dz = pstep(Zm, dz, dc);
@@ -337,6 +385,7 @@ void main() {
   vec2 ci = dsAdd(vec2(uRefOffset.y, uRefOffsetLo.y), dsMul(vec2(gl_FragCoord.y - uHalfSize.y, 0.0), st));
   int m = 1;
   vec4 Z = refZ4(1);
+  if (inMainBulbs(Z.xy + uScale * vec2(cr.x, ci.x))) { outValue = 0u; return; }
   vec2 wr = cr, wi = ci;
   for (int n = 0; n < uMaxIter; n++) {
     pstepD(Z.xz, Z.yw, wr, wi, cr, ci);
@@ -673,8 +722,9 @@ class FractalRenderer {
     this.refSeq = 0;
     this.improveStreak = 0;  // consecutive "better reference" requests (safety cap)
     this.improveBlocked = false; // the last improvement didn't give a longer orbit: stop here
+    this.interior = true;        // interior detection in the compute shaders (false: off, for A/B tests)
     this.onChange = null;    // called when a reference arrives (the app requests a frame)
-    this.orbitWorker = new Worker('orbit-worker.js?v=56'); // bump ?v= together with index.html
+    this.orbitWorker = new Worker('orbit-worker.js?v=57'); // bump ?v= together with index.html
     this.orbitWorker.onmessage = e => this._onRef(e.data);
     this.orbitWorker.onerror = e => { console.error('orbit worker:', e.message); this.refPending = null; };
     this.pick = null;        // {tex, fbo, w, h} small R32UI copy for the colour range
@@ -731,8 +781,9 @@ class FractalRenderer {
 
   _computeProgram(formula, mode) {
     const id = FORMULA_IDS[formula] ?? 0;
-    const key = id + ':' + mode;
-    if (!this.programs.has(key)) this.programs.set(key, this._program(VERT_SRC, computeSource(id, mode)));
+    const eps = this.interior ? INTERIOR_EPS : 0;
+    const key = id + ':' + mode + ':' + eps;
+    if (!this.programs.has(key)) this.programs.set(key, this._program(VERT_SRC, computeSource(id, mode, eps)));
     return this.programs.get(key);
   }
 

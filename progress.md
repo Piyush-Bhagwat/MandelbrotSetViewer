@@ -28,6 +28,14 @@ Read this before starting any task. Log every change here (see the rules in [CLA
 
 Newest first. Format: date – what and why – files – open points.
 
+### 2026-12-22 – Precision-mode test: still frames keep the precise mode (branch `precision-threshold`)
+- Owner had an outside AI audit the renderer. Its suggestion 4.1: still frames switch to the costly precise perturbation mode (cost 14) at ~100× zoom; maybe the fast mode (cost 2) would do at shallow depths. Owner asked to test it on a separate branch.
+- Test (`dev/precision-test.js`, pasted into the console; not loaded by the app): for 14 built-in Mandelbrot spots from 5e2 to 4.4e9, the middle 384² pixels at screen pixel size were rendered in precise perturbation, fast perturbation and plain df64, and compared with escape counts computed on the CPU in float64 (exact enough at these depths). Views settled first, so the reference orbit was the improved one.
+- Result (pixels with a wrong inside/outside flag / count off by > 1 iteration): **precise** 0–0.6 % / 0–1.5 % (typically 0.02 / 0.05 %); **fast** 0–3.8 % / 0.03–17 % (typically 0.3 / 3.5 %, Golden Tendril 2.8 / 17 %); **df64** about half the fast mode's error. Only Flower (4.4e9) and Inside2 (1.2e8) were equal. Speed on this GPU (AMD Lucienne, integrated): fast ≈ 5× quicker than precise (cost table says 7×); df64 ≈ as slow as precise (table says 10 vs 14).
+- Decision: **no change to `modeFor`.** The precise mode is what makes still frames correct; the fast mode's errors are speckle in chaotic areas (subtle by eye but up to 17 % of pixels wrong by several iterations). So the speed-up must come from doing fewer iterations (interior detection, BLA), not from less precision. Hint for later: most of the fast mode's error likely comes after rebasing, when dz is no longer small and float32 loses absolute precision.
+- An earlier run with the Browser pane hidden gave much larger differences (Triple Spiral 44 %): a hidden page never settles, so the reference orbit was never improved. Run the test with the tab visible.
+- Files: `dev/precision-test.js` (new), `progress.md`. Nothing in the app changed.
+
 ### 2026-12-21 – Sign-in on the published site (Vercel)
 - Owner: on https://mandelbrot-set-viewer.vercel.app the Google popup opens, the account is chosen, then nothing happens.
 - Checked: the Vercel domain is in Firebase's authorized domains; the site serves the current files; no special headers. Cause (Firebase's "redirect best practices" page): the sign-in pages ran on `chatapp-6853b.firebaseapp.com`, a different site, and Chrome 115+, Firefox 109+ and Safari 16.1+ block the third-party storage Firebase uses to hand the result back, so the page never learned who signed in. The redirect fallback (used when a popup is blocked, e.g. on phones) is broken the same way. The code also swallowed the "popup closed" error, so nothing at all was shown.

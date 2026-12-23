@@ -37,6 +37,7 @@ Repo: https://github.com/Piyush-Bhagwat/MandelbrotSetViewer
 | `firestore.rules`, `firestore.indexes.json`, `firebase.json`, `.firebaserc` | Firestore security rules and the two composite indexes Explore needs; deploy with `firebase deploy --only firestore` or paste the rules into the console. |
 | `style.css` | All styles, CSS variables at the top (violet glass: `--glass`, `--edge`, `--edge-strong`, `--glow`, `--icon`, `--amber`, `--serif`). The "Layout (2026-12 redesign)" section holds the brand, numbers, rail, panel, theme strip, location card, dock, map and view buttons; below 1200 px the dock shows icons only, below 900 px the location card hides; below 600 px the rail is a bottom tab bar, the panel a sheet above it, the map hidden. `body.hypnotic` hides all UI (`.hypno-awake` shows the cursor and Leave button). |
 | `STAY.mp3` | Background music (looped, starts muted). **Not in git** (`.gitignore`, possible copyright issue); kept only locally. The Music button in the rail only appears when the file loads (so not on the published site). |
+| `dev/precision-test.js` | Not loaded by the app. Console script: renders spots in the precise/fast perturbation and df64 modes and scores them against float64 CPU counts (accuracy + GPU time). Run with the tab visible. Use it to check BLA or other changes to the perturbation shaders. |
 | `.claude/launch.json` | Dev servers for previews: `python3 -m http.server 8765` (`mandelbrot`) and the same on 8766 (`mandelbrot-alt`, for a second session). |
 
 ## How rendering works (current)

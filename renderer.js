@@ -848,7 +848,7 @@ class FractalRenderer {
     this.blaRTex = this._floatTex(gl.RG32F, 1, 1, gl.RG, new Float32Array(2));
     this.blaCTex = this._floatTex(gl.RGBA32F, 1, 1, gl.RGBA, new Float32Array(4));
     this.onChange = null;    // called when a reference arrives (the app requests a frame)
-    this.orbitWorker = new Worker('orbit-worker.js?v=58'); // bump ?v= together with index.html
+    this.orbitWorker = new Worker('orbit-worker.js?v=59'); // bump ?v= together with index.html
     this.orbitWorker.onmessage = e => this._onRef(e.data);
     this.orbitWorker.onerror = e => { console.error('orbit worker:', e.message); this.refPending = null; };
     this.pick = null;        // {tex, fbo, w, h} small R32UI copy for the colour range

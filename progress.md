@@ -31,6 +31,14 @@ Read this before starting any task. Log every change here (see the rules in [CLA
 
 Newest first. Format: date – what and why – files – open points.
 
+### 2026-12-24 – Spot pictures are a copy of the screen
+- Owner reported: saving a spot made the page stop with "The GPU context was lost" while the picture was being made. The picture was a separate off-screen render of the view (`renderImage`, 1280×720 computed, averaged to 640×360), i.e. a second full deep render right after the screen's; on a GPU that can't take that, the browser resets the GPU and the app dies.
+- Could not reproduce on the laptop (picture renders at 1e13–1e31 took 1.3–2.5 s, chunks ≤ 40 ms, no loss), so the device/browser where it happens is unknown.
+- **Changed:** `renderSpotPicture` now waits until the view is sharp as before, then `screenPicture()` redraws the screen and copies a centre 16:9 crop of the canvas into the 640×360 picture. No compute work at all, instant, and it shows exactly what was on screen (colours, stars, Dream style; names/orbit are on the overlay canvas, so not included). Used for Save spot, Publish and Retake picture. On small or low-dpr screens the picture is upscaled a little (slightly softer).
+- Checked here: picture matches the screen at 1e31, Dream style works, no console errors.
+- Open: Save image (posters) still uses `renderImage`; if it also loses the GPU on the owner's device, its row chunks need to be smaller there (need to know which device/browser).
+- Files: `spots.js`, `index.html` + `renderer.js` (cache version 59), `CLAUDE.md`, `progress.md`.
+
 ### 2026-12-23 – BLA: deep frames 1.7–3.4× faster (branch `bla`, from `interior-detection`)
 - Owner approved step 3 of the renderer plan: bilinear approximation (BLA) for the perturbation shaders.
 - **How it works:** while a pixel's delta dz is tiny next to the reference Z, 2^k perturbation steps are linear: dz → A dz + B dc. `_buildBla` builds a table from the reference orbit in doubles (level 1, 2, 4, … steps; validity radius R per entry), uploads R (fast/precise ε) and A, B (hi/lo float32 pairs) as textures. The fast and precise shaders look for the longest valid jump at each step (`blaFind`), searching only levels that can be valid, and wait 16 iterations after a failed search (reset on rebase). Mandelbrot, Power 3, Power 4; not Tricorn (conjugate). Details in CLAUDE.md "BLA".

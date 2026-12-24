@@ -265,7 +265,23 @@ async function renderSpotPicture(s, fly) {
     };
     check();
   });
-  return renderImage({ w: THUMB_W, h: THUMB_H, aa: 2, widthC: 4 / view.zoom, maxIter: getIterations() });
+  return screenPicture();
+}
+
+// The picture is a copy of the screen (the view is sharp there): no extra GPU work, so it can't
+// overload the GPU like a separate render could, and it shows exactly what was on screen (stars,
+// Dream style, colours). Centre crop to 16:9; the overlay (names, orbit) is a separate canvas.
+function screenPicture() {
+  renderer.draw(view);                       // drawn now, so the canvas still holds it below
+  const src = renderer.gl.canvas, sw = src.width, sh = src.height;
+  let cw = sw, ch = Math.round(sw * THUMB_H / THUMB_W);
+  if (ch > sh) { ch = sh; cw = Math.round(sh * THUMB_W / THUMB_H); }
+  const c = document.createElement('canvas');
+  c.width = THUMB_W; c.height = THUMB_H;
+  const g = c.getContext('2d');
+  g.imageSmoothingQuality = 'high';
+  g.drawImage(src, (sw - cw) / 2, (sh - ch) / 2, cw, ch, 0, 0, THUMB_W, THUMB_H);
+  return c;
 }
 
 async function canvasBlob(canvas) {
